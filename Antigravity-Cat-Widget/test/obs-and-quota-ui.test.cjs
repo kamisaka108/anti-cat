@@ -61,6 +61,12 @@ test("obs/export_obs_webm.py passes syntax check and resolves Gemini spaced audi
   const helpOut = execFileSync("python", [scriptPath, "--help"], { encoding: "utf8", stdio: "pipe" });
   assert(helpOut.includes("--only"));
   assert(helpOut.includes("--no-audio"));
+  const cp1252Help = execFileSync("python", [scriptPath, "--help"], {
+    encoding: "utf8",
+    stdio: "pipe",
+    env: { ...process.env, PYTHONIOENCODING: "cp1252" }
+  });
+  assert(cp1252Help.includes("--only"));
 
   const pyProbe = `
 import importlib.util, sys

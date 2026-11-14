@@ -27,7 +27,15 @@ DEFAULT_INPUT_DIR = os.path.join(
 DEFAULT_OUTPUT_DIR = os.path.join(REPO_ROOT, "exports_obs")
 
 
+def _ensure_utf8_stdio():
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def run(cmd, **kwargs):
+    kwargs.setdefault("encoding", "utf-8")
+    kwargs.setdefault("errors", "replace")
     return subprocess.run(cmd, capture_output=True, text=True, **kwargs)
 
 
@@ -146,6 +154,7 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    _ensure_utf8_stdio()
     args = parse_args(argv)
     input_dir = os.path.abspath(args.input_dir)
     output_dir = os.path.abspath(args.output_dir)
