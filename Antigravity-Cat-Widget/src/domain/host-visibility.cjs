@@ -12,12 +12,23 @@ function snapToEdges(area,size,height,visualX,y){
  if(bottom<=120&&Math.min(left,right)<=120)return{visualX:left<right?area.x:area.x+area.width-size,y:area.y+area.height-height};
  return{visualX:left<40?area.x:right<40?area.x+area.width-size:visualX,y:bottom<40?area.y+area.height-height:y};
 }
+const BUBBLE_HEADROOM=360;
+const SPRITE_HEIGHT_RATIO=0.92;
+const SPRITE_ASPECT=16/9;
+function widgetBounds(scale){
+ const spriteHeight=Math.round(scale*SPRITE_HEIGHT_RATIO);
+ const spriteWidth=Math.round(spriteHeight*SPRITE_ASPECT);
+ return{width:Math.max(360,spriteWidth+24),height:spriteHeight+BUBBLE_HEADROOM,spriteWidth,spriteHeight};
+}
 function hostPlacement(state,scale,offsetX=18,offsetY=18,dock=""){
  if(!["host","self"].includes(state.kind)||!validBounds(state.bounds))return null;
  const area=state.bounds;
- const effectiveScale=Math.floor(Math.min(scale,area.width-80,(area.height-340)*1372/1146));
+ const maxScaleByWidth=((Math.max(360,area.width-26))*9/16)/SPRITE_HEIGHT_RATIO;
+ const maxScaleByHeight=(area.height-BUBBLE_HEADROOM)/SPRITE_HEIGHT_RATIO;
+ const effectiveScale=Math.floor(Math.min(scale,area.width-80,maxScaleByWidth,maxScaleByHeight));
  if(effectiveScale<140||area.width<360)return null;
- const width=Math.max(360,effectiveScale+80),height=Math.round(effectiveScale*1146/1372+340);
+ const {width,height}=widgetBounds(effectiveScale);
+ if(width>area.width||height>area.height)return null;
  return{scale:effectiveScale,...characterPlacement(area,effectiveScale,{width,height},dock==="left"?area.x:dock==="right"?area.x+area.width-effectiveScale:area.x+area.width-effectiveScale-offsetX,area.y+area.height-height-offsetY)};
 }
 class ForegroundMonitor extends EventEmitter{
@@ -39,4 +50,4 @@ class ForegroundMonitor extends EventEmitter{
  }
  stop(){const child=this.child;this.child=null;if(child&&!this.bound){child.kill();return;}if(child){child.stdin.end("detach\n");const timer=setTimeout(()=>child.kill(),1000);timer.unref();}this.state={kind:"unknown",bounds:null};}
 }
-module.exports={ForegroundMonitor,hostPlacement,validBounds,characterPlacement,snapToEdges};
+module.exports={ForegroundMonitor,hostPlacement,validBounds,characterPlacement,snapToEdges,widgetBounds};

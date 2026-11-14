@@ -64,8 +64,8 @@ test('Desktop Models quota cache is read without calling services',()=>{
 });
 
 test('visual drag reaches host corners continuously and survives reflow without a release jump',()=>{
- const {characterPlacement,hostPlacement}=require('../src/domain/host-visibility.cjs');
- const area={x:100,y:50,width:1200,height:800},size=220,dim={width:360,height:524};
+ const {characterPlacement,hostPlacement,widgetBounds}=require('../src/domain/host-visibility.cjs');
+ const area={x:100,y:50,width:1200,height:800},size=220,dim=widgetBounds(size);
  let previous=null;
  for(let left=area.x;left<=area.x+area.width-size;left+=10){
   const p=characterPlacement(area,size,dim,left,area.y+area.height-dim.height);

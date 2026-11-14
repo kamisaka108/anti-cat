@@ -2,7 +2,8 @@ const {app,BrowserWindow,screen,Tray,Menu,ipcMain,nativeImage,globalShortcut,she
 const path=require("node:path"),os=require("node:os");
 const {SettingsManager}=require("../domain/settings.cjs"),{UsageLedger}=require("../domain/ledger.cjs"),{WidgetStateMachine}=require("../domain/state-machine.cjs"),{TranscriptAdapter}=require("../adapters/transcript-adapter.cjs"),{AudioManager}=require("../domain/audio-manager.cjs");
 const {HostQuotaAdapter}=require("../adapters/host-quota.cjs");
-const {ForegroundMonitor,hostPlacement,characterPlacement,snapToEdges}=require("../domain/host-visibility.cjs");
+const {ForegroundMonitor,hostPlacement,characterPlacement,snapToEdges,widgetBounds}=require("../domain/host-visibility.cjs");
+const {CharacterPack}=require("../domain/character-pack.cjs");
 const dataDir=process.argv.find(a=>a.startsWith("--data-dir="))?.slice(11)||path.join(os.homedir(),".antigravity-cat-widget");
 app.setPath("userData",path.join(dataDir,"runtime"));app.setName("喵言喵语桌宠");
 // Transparent Chromium surfaces can stop presenting after GPU/desktop transitions.
@@ -16,12 +17,14 @@ else{
  const foreground=new ForegroundMonitor(),quotaAdapter=new HostQuotaAdapter();
  const dialogue=require("../../assets/dialogue/zh-CN.json");
  const running=new Set();
- const settings=new SettingsManager(path.join(dataDir,"settings.json")),ledger=new UsageLedger({storagePath:path.join(dataDir,"usage-v2.json")}),sm=new WidgetStateMachine("offline"),adapter=new TranscriptAdapter(),audio=new AudioManager();
- const snapshot=()=>{ledger.quotaRemainingPercent=settings.get("manualQuota")===true?settings.get("manualPercent"):null;return{artShift,dockSide,quotaWindows:quotaAdapter.snapshot,facing,state:sm.currentState,persistentState:sm.persistentState,dialogue:dialogue.lines,settings:settings.getAll(),displayScale:displayScale||settings.get("scale"),visibility:{supported:process.platform==="win32",foreground:foreground.state.kind,nativeAttached:foreground.state.attached===true,withinHost:!!hostArea},ledger:ledger.getSnapshot(),source,presets:audio.getPresetList()};};
+ const settings=new SettingsManager(path.join(dataDir,"settings.json")),ledger=new UsageLedger({storagePath:path.join(dataDir,"usage-v2.json")}),sm=new WidgetStateMachine("offline"),adapter=new TranscriptAdapter(),audio=new AudioManager(),pack=new CharacterPack();
+ const actionMenuTemplate=pack.listCategories().map(group=>({label:`${group.category} (${group.items.length})`,submenu:group.items.map(item=>({label:item.name+(item.hasAudio?" ♪":""),click:()=>send("widget:action",{actionId:item.id,force:true})}))}));
+ function getLowestQuota(){const vals=settings.get("manualQuota")?[settings.get("manualPercent"),settings.get("manualWeeklyPercent")]:[quotaAdapter.snapshot.fiveHour,quotaAdapter.snapshot.weekly,quotaAdapter.snapshot.argonWeekly];const nums=vals.filter(v=>typeof v==="number"&&Number.isFinite(v));return nums.length?Math.min(...nums):null;}
+ const snapshot=()=>{ledger.quotaRemainingPercent=settings.get("manualQuota")===true?settings.get("manualPercent"):null;const effectiveScale=displayScale||settings.get("scale");const lowestQuota=getLowestQuota();return{artShift,dockSide,quotaWindows:quotaAdapter.snapshot,lowestQuota,facing,state:sm.currentState,persistentState:sm.persistentState,dialogue:dialogue.lines,settings:settings.getAll(),displayScale:effectiveScale,spriteSize:widgetBounds(effectiveScale),visibility:{supported:process.platform==="win32",foreground:foreground.state.kind,nativeAttached:foreground.state.attached===true,withinHost:!!hostArea},ledger:ledger.getSnapshot(),source,presets:audio.getPresetList()};};
  const send=(channel,data)=>{for(const w of [win,panel])if(w&&!w.isDestroyed())w.webContents.send(channel,data);};
  const publish=()=>send("widget:snapshot",snapshot());
- function syncQuotaState(){if(["idle","warning"].includes(sm.persistentState))sm.setPersistentState((settings.get("manualQuota")?[settings.get("manualPercent"),settings.get("manualWeeklyPercent")]:[quotaAdapter.snapshot.fiveHour,quotaAdapter.snapshot.weekly]).some(v=>typeof v==="number"&&v<=20)?"warning":"idle");}
- function bounds(size=settings.get("scale")){return{width:Math.max(360,size+80),height:Math.round(size*1146/1372+340)};}
+ function syncQuotaState(){if(["idle","warning"].includes(sm.persistentState)){const low=getLowestQuota();sm.setPersistentState(typeof low==="number"&&low<=20?"warning":"idle");}}
+ function bounds(size=settings.get("scale")){const{width,height}=widgetBounds(size);return{width,height};}
  function safePosition(x,y,w,h){const area=screen.getDisplayNearestPoint({x:Number.isFinite(x)?x:screen.getPrimaryDisplay().workArea.x,y:Number.isFinite(y)?y:0}).workArea;return{x:Math.round(Number.isFinite(x)?Math.max(area.x,Math.min(area.x+area.width-w,x)):area.x+area.width-w-18),y:Math.round(Number.isFinite(y)?Math.max(area.y,Math.min(area.y+area.height-h,y)):area.y+area.height-h-18)};}
  function syncVisibility(){
   if(!win||win.isDestroyed())return;
@@ -77,7 +80,7 @@ else{
   win.setIgnoreMouseEvents(settings.get("clickThrough"),{forward:true});
  }
  function apply(partial){
-  const allowed=["scale","alwaysOnTop","reducedMotion","sound","volume","soundSet","bubbleOn","turnCostOn","turnCostDurationMs","clickThrough","snap","bubblePage","manualQuota","manualPercent","manualWeeklyPercent","hostWindowOnly","easterEggs"];
+  const allowed=["scale","alwaysOnTop","reducedMotion","sound","actionAudio","volume","soundSet","bubbleOn","turnCostOn","turnCostDurationMs","clickThrough","snap","bubblePage","manualQuota","manualPercent","manualWeeklyPercent","hostWindowOnly","easterEggs"];
   const oldScale=settings.get("scale"),oldHostOnly=settings.get("hostWindowOnly");
   if(!oldHostOnly&&partial?.hostWindowOnly===true&&win){const pos=win.getBounds();settings.update({x:pos.x,y:pos.y});}
   settings.update(Object.fromEntries(Object.entries(partial||{}).filter(([k])=>allowed.includes(k))));
@@ -95,7 +98,7 @@ else{
  function recall(){show();if(settings.get("hostWindowOnly")&&!win.isVisible())openSettings();}
  function updateMenu(){
   if(!tray)return;
-  tray.setContextMenu(Menu.buildFromTemplate([{label:"喵言喵语 · Gemini 桌宠",enabled:false},{label:"显示 / 唤回挂件",click:recall},{label:"重启挂件",click:()=>{app.relaunch();app.quit();}},{label:"设置与数据来源",click:openSettings},{type:"separator"},
+  tray.setContextMenu(Menu.buildFromTemplate([{label:"喵言喵语 · Gemini 桌宠",enabled:false},{label:"显示 / 唤回挂件",click:recall},{label:"随机表演一个动作",click:()=>send("widget:action",{actionId:pack.pickRandomAction(),force:true})},{label:`动作图鉴 (${pack.listActions().length})`,submenu:actionMenuTemplate},{label:"重启挂件",click:()=>{app.relaunch();app.quit();}},{label:"设置与数据来源",click:openSettings},{type:"separator"},
   {label:"仅在 Antigravity 窗口内显示",type:"checkbox",checked:settings.get("hostWindowOnly"),click:()=>apply({hostWindowOnly:!settings.get("hostWindowOnly")})},
   {label:"显示气泡",type:"checkbox",checked:settings.get("bubbleOn"),click:()=>apply({bubbleOn:!settings.get("bubbleOn")})},
   {label:"桌面模式始终置顶",type:"checkbox",enabled:!settings.get("hostWindowOnly"),checked:!settings.get("hostWindowOnly")&&settings.get("alwaysOnTop"),click:()=>apply({alwaysOnTop:!settings.get("alwaysOnTop")})},
@@ -116,7 +119,9 @@ else{
  }
  function trusted(e){return[win,panel].some(w=>w&&!w.isDestroyed()&&e.sender===w.webContents);}
  ipcMain.handle("widget:get",e=>trusted(e)?snapshot():null);
+ ipcMain.handle("widget:character",e=>trusted(e)?pack.toRendererPayload():null);
  ipcMain.handle("widget:settings",(e,v)=>trusted(e)?apply(v):null);
+ ipcMain.on("widget:play-action",(e,actionId)=>{if(trusted(e)&&pack.getAction(actionId))send("widget:action",{actionId,force:true});});
  ipcMain.on("widget:command",(e,command)=>{
   if(!trusted(e))return;
   if(command==="settings")openSettings();
@@ -126,6 +131,7 @@ else{
   else if(command==="dock-left")dock("left");else if(command==="dock-right")dock("right");
   else if(command==="show-bubble")apply({bubbleOn:true});
   else if(command==="preview-reaction")send("widget:reaction",{});
+  else if(command==="random-action")send("widget:action",{actionId:pack.pickRandomAction(),force:true});
   else if(command==="quota-refresh")quotaAdapter.openNativeQuota().catch(()=>{});
   else if(command==="refresh"){adapter.scan();quotaAdapter.tick();publish();}
  });
@@ -179,7 +185,9 @@ else{
  adapter.on("status",status=>{source=status;if(!status.online)sm.setPersistentState("offline");else if(sm.persistentState==="offline")sm.setPersistentState(running.size?"thinking":"idle");syncQuotaState();publish();});
  app.on("second-instance",(_event,args)=>{if(args.includes("--quit"))app.quit();else if(!args.includes("--background"))recall();});
  app.whenReady().then(()=>{
-  createWindow();tray=new Tray(nativeImage.createFromPath(path.join(__dirname,"../../assets/character-packs/gemini-star-v1/frames/idle.png")).resize({width:24,height:24}));
+  const avatarImg=pack.avatarPath?nativeImage.createFromPath(pack.avatarPath):nativeImage.createEmpty();
+  const fallbackImg=nativeImage.createFromPath(path.join(__dirname,"../../assets/app-icon.ico"));
+  createWindow();tray=new Tray((avatarImg.isEmpty()?fallbackImg:avatarImg).resize({width:24,height:24}));
   tray.setToolTip("喵言喵语 · Antigravity");tray.on("double-click",recall);updateMenu();
   globalShortcut.register("CommandOrControl+Alt+G",recall);globalShortcut.register("CommandOrControl+Alt+Shift+G",()=>{apply({clickThrough:false});recall();});
   if(settings.get("hostWindowOnly"))foreground.start(win?.getNativeWindowHandle());
@@ -197,7 +205,7 @@ else{
    lastVisualCheck=Date.now();
    visualChecking=true;const checked=win;
    try{
-    const healthy=await Promise.race([checked.webContents.executeJavaScript(`(()=>{const face=document.querySelector('.agy-face');if(!face)return false;const r=face.getBoundingClientRect();if(r.width<20||r.height<20)return false;let node=face;while(node){const s=getComputedStyle(node);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return false;node=node.parentElement;}return [...face.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth>0&&Number(getComputedStyle(img).opacity)>0);})()`),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("renderer-check-timeout")),4000);timer.unref();})]);
+    const healthy=await Promise.race([checked.webContents.executeJavaScript(`(()=>{const face=document.querySelector('.agy-face');if(!face)return false;const r=face.getBoundingClientRect();if(r.width<20||r.height<20)return false;let node=face;while(node){const s=getComputedStyle(node);if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0)return false;node=node.parentElement;}const hasCanvas=[...face.querySelectorAll('canvas')].some(c=>c.width>0&&c.height>0&&c.dataset.ready==='true'&&Number(getComputedStyle(c).opacity)>0);const hasImg=[...face.querySelectorAll('img')].some(img=>img.complete&&img.naturalWidth>0&&Number(getComputedStyle(img).opacity)>0);return hasCanvas||hasImg;})()`),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("renderer-check-timeout")),4000);timer.unref();})]);
     if(!healthy){recoveryLog("invalid-character-layout-recreate");checked.destroy();return;}
     const frame=await Promise.race([checked.webContents.capturePage(),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("capture-timeout")),4000);timer.unref();})]);
     const pixels=frame.toBitmap();let opaque=0;for(let i=3;i<pixels.length;i+=4)if(pixels[i]>32)opaque++;
