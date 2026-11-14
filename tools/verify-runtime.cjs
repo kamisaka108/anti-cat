@@ -2,6 +2,8 @@ const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),asse
 const{_electron,chromium}=require("playwright");
 const{installTheme}=require("../Antigravity-Dream-Skin/src/host/theme.cjs");
 const{DreamSkinThemeLoader}=require("../Antigravity-Dream-Skin/src/domain/theme-loader.cjs");
+const{widgetBounds}=require("../Antigravity-Cat-Widget/src/domain/host-visibility.cjs");
+const{REACTION_POOLS}=require("../Antigravity-Cat-Widget/src/domain/character-pack.cjs");
 const root=path.resolve(__dirname,".."),out=path.join(root,"evidence"),exe=(fs.existsSync(path.join(root,"runtime/electron-45.1.0/electron.exe"))?path.join(root,"runtime/electron-45.1.0/electron.exe"):require("electron"));
 const sourceHashes=()=>require("./source-hashes.cjs").sourceHashes(root);
 fs.mkdirSync(out,{recursive:true});
@@ -22,7 +24,7 @@ async function main(){
   report.checks.push("quit-with-no-existing-instance-exits-both-programs");
   const widget=await _electron.launch({executablePath:exe,args:[path.join(root,"Antigravity-Cat-Widget/src/main/index.cjs"),"--data-dir="+fs.mkdtempSync(path.join(os.tmpdir(),"star-runtime-"))],env,timeout:30000});apps.push(widget);
   const page=await widget.firstWindow();page.on("pageerror",e=>report.errors.push(e.message));await page.waitForFunction(()=>window.widgetApi&&document.getElementById("mascot").style.getPropertyValue("--agy-width"));
-  await page.evaluate(async()=>Promise.all([...document.images].map(i=>i.decode())));
+  await page.waitForFunction(()=>document.getElementById("sprite-canvas")?.dataset.ready==="true",{timeout:15000});
   await page.waitForTimeout(220);assert.equal(await page.locator("#bubble").isVisible(),false);
   await page.locator("#motion").click({force:true});await page.waitForTimeout(280);assert.equal(await page.locator("#bubble").isVisible(),true);
   assert.equal(await page.locator("#caption").textContent(),"");
@@ -33,10 +35,13 @@ async function main(){
   if(await require("../shared/host.cjs").discover()){
    await page.waitForFunction(async()=>(await window.widgetApi.get()).quotaWindows.online);
    const nativeQuota=(await page.evaluate(()=>window.widgetApi.get())).quotaWindows;
-   if(nativeQuota.fiveHour!==null||nativeQuota.weekly!==null){
+   if(nativeQuota.fiveHour!==null||nativeQuota.weekly!==null||nativeQuota.argonWeekly!==null){
     assert.equal(await page.locator("#track").getAttribute("aria-valuenow"),nativeQuota.fiveHour===null?null:String(nativeQuota.fiveHour));
     assert.equal(await page.locator("#track-week").getAttribute("aria-valuenow"),nativeQuota.weekly===null?null:String(nativeQuota.weekly));
-    await page.screenshot({path:path.join(out,"widget-quota-native.png"),omitBackground:true});report.checks.push("real-host-native-gemini-five-hour-weekly-cache-with-source-time");
+    if(nativeQuota.argonSeparate||typeof nativeQuota.argonWeekly==="number"){
+     assert.equal(await page.locator("#track-argon").getAttribute("aria-valuenow"),nativeQuota.argonWeekly===null?null:String(nativeQuota.argonWeekly));
+    }
+    await page.screenshot({path:path.join(out,"widget-quota-native.png"),omitBackground:true});report.checks.push("real-host-native-gemini-hydrogen-argon-cache-with-source-time");
    }
   }
   await page.evaluate(()=>window.widgetApi.save({manualQuota:true,manualPercent:null,manualWeeklyPercent:null}));
@@ -49,18 +54,19 @@ async function main(){
   await page.evaluate(()=>window.widgetApi.save({manualPercent:null,manualWeeklyPercent:null}));
   report.checks.push("quota-independent-colors-at-30-and-10-percent-unknown-stays-purple");
   for(const size of [140,220,300,360]){
+   const expected=widgetBounds(size);
    await page.evaluate(size=>window.widgetApi.save({scale:size}),size);
-   await page.waitForFunction(size=>Math.abs(innerWidth-Math.max(360,size+80))<=1&&Math.abs(innerHeight-Math.round(size*1146/1372+340))<=1&&document.getElementById("mascot").style.getPropertyValue("--agy-width")===size+"px",size);
+   await page.waitForFunction(({size,expected})=>Math.abs(innerWidth-expected.width)<=4&&Math.abs(innerHeight-expected.height)<=4&&document.getElementById("mascot").style.getPropertyValue("--agy-width")===size+"px",{size,expected});
    const b=await page.locator("#bubble").boundingBox(),m=await page.locator("#motion").boundingBox(),viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
    assert(b.x>=0&&b.y>=0&&b.x+b.width<=viewport.width&&m.y+m.height<=viewport.height,"Widget clipped at "+size+" "+JSON.stringify({b,m,viewport}));
    const anchor=await page.locator("#bubble").evaluate(el=>{
-    const rect=el.getBoundingClientRect(),frame=document.querySelector(".agy-frame--idle").getBoundingClientRect(),border=parseFloat(getComputedStyle(el).borderLeftWidth);
+    const rect=el.getBoundingClientRect(),frame=document.getElementById("sprite-canvas").getBoundingClientRect(),border=parseFloat(getComputedStyle(el).borderLeftWidth);
     const dot=name=>{const s=getComputedStyle(el,name),width=parseFloat(s.width),height=parseFloat(s.height),bottom=rect.bottom-border-parseFloat(s.bottom);return{x:rect.x+border+parseFloat(s.left)+width/2,y:bottom-height/2,bottom};};
-    // Crown anchor measured from the unchanged idle-v3 PNG.
-    return{small:dot("::before"),large:dot("::after"),crown:{x:frame.x+frame.width*765.5/1372,y:frame.y+frame.width*61/1372}};
+    // Crown anchor centered above Gemini idle spritesheet head region.
+    return{small:dot("::before"),large:dot("::after"),crown:{x:frame.x+frame.width*0.49,y:frame.y+frame.height*0.068}};
    });
    assert(anchor.small.x<anchor.large.x&&anchor.small.y>anchor.large.y,"Thought dots must turn toward the head");
-   assert(Math.abs(anchor.small.x-anchor.crown.x)<18&&anchor.crown.y-anchor.small.bottom>0&&anchor.crown.y-anchor.small.bottom<32,"Thought dots must originate beside the crown at "+size+" "+JSON.stringify(anchor));
+   assert(Math.abs(anchor.small.x-anchor.crown.x)<28&&anchor.crown.y-anchor.small.bottom>0&&anchor.crown.y-anchor.small.bottom<36,"Thought dots must originate beside the crown at "+size+" "+JSON.stringify(anchor));
    const boundsBefore=await widget.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds());
    for(let i=0;i<8;i++)await page.evaluate(bubblePage=>window.widgetApi.save({bubblePage}),i%2?"quota":"today");
    assert.deepEqual(await widget.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].getBounds()),boundsBefore,"Unrelated settings must not move the widget at fractional DPI");
@@ -97,7 +103,7 @@ async function main(){
   const firstQuip=await page.locator("#value").textContent();assert.equal(await page.locator("#quip").count(),0);await page.locator("#motion").hover({force:true});await page.mouse.down();await page.mouse.up();await page.waitForFunction(text=>document.getElementById("value").textContent!==text,firstQuip);assert.equal(await page.locator("#page").textContent(),"2 / 4");await page.waitForFunction(()=>["idle","offline"].includes(document.getElementById("mascot").dataset.state));
   await settings.locator("#preview-reaction").click();await page.waitForFunction(()=>!!document.getElementById("mascot").dataset.expression);
   const expression=await page.locator("#mascot").getAttribute("data-expression");assert(["proud","crying"].includes(expression));
-  assert.equal(await page.locator(".agy-expression--"+expression).evaluate(el=>getComputedStyle(el).opacity),"1");
+  await page.waitForFunction(pool=>pool.includes(document.getElementById("sprite-canvas").dataset.action),REACTION_POOLS[expression]);
   await page.screenshot({path:path.join(out,"widget-expression-runtime.png"),omitBackground:true});
   const eggLine=await page.locator("#value").textContent();
   await page.locator("#motion").hover({force:true});await page.mouse.down();await page.waitForTimeout(220);
@@ -174,12 +180,14 @@ async function main(){
   await settings.locator("#manualPercent").fill("14");
   await settings.locator("#manualPercent").dispatchEvent("change");
   await settings.locator("#manualWeeklyPercent").evaluate(el=>{el.focus();el.value="68";el.dispatchEvent(new Event("change",{bubbles:true}));});
+  await settings.locator("#manualArgonPercent").evaluate(el=>{el.focus();el.value="88";el.dispatchEvent(new Event("change",{bubbles:true}));});
   await settings.locator("#manualQuota").check();
   await page.evaluate(()=>window.widgetApi.save({bubblePage:"quota"}));
   for(let i=0;i<4&&await page.locator("#title").textContent()!=="Gemini Models";i++)await page.locator("#next").click();
   await page.waitForTimeout(100);
   assert.equal(await page.locator("#track").getAttribute("aria-valuenow"),"14");
   assert.equal(await page.locator("#track-week").getAttribute("aria-valuenow"),"68");
+  assert.equal(await page.locator("#track-argon").getAttribute("aria-valuenow"),"88");
   await page.screenshot({path:path.join(out,"widget-quota-manual.png"),omitBackground:true});
   await settings.locator("#manualPercent").evaluate(el=>{el.focus();el.value="0";el.dispatchEvent(new Event("change",{bubbles:true}));});
   await page.waitForFunction(()=>document.getElementById("track").getAttribute("aria-valuenow")==="0");

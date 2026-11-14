@@ -1,11 +1,8 @@
-# Third-party notices / 来源说明
+# Third-party notices / 第三方来源说明
 
 - **ws 8.22.0**：`shared/vendor/ws/` 保留 npm 原包及 MIT LICENSE。
-- **Electron 45.1.0**：开发时由 npm 安装，不包含在源码仓库。安装包已包含 Electron LICENSE 和 Chromium 第三方通知；源码仓库不存放运行时。
-- **Codex Maid Widget 0.3.51**：https://github.com/Feeesack/codex-maid-widget 。公开版复用其四套八段可记录许可的互动音效，原始字节不改。许可、来源和上游清单在 `Antigravity-Cat-Widget/assets/audio/codex-maid-widget/upstream/`。
-- **Kenney Interface Sounds / Impact Sounds**：https://kenney.nl/assets/interface-sounds 、https://kenney.nl/assets/impact-sounds 。相关音效为 CC0，原始通知随音效保留。
-- **上游原创合成音效**：遵循 Codex Maid Widget MIT，版权通知完整保留。
-- **DSH 小黄鸭**：独立再分发授权未验证；公开导出已移除对应音频和预设，仍保留上游来源说明以避免误表述。
-- **Gemini 角色与壁纸**：见 ASSETS.md。ZipZipPipe 参考署名、AI 生成、第三方权利与软件许可分开；不授予 Google/Gemini 商标权，不代表与 Google 有关联。
-
-第三方许可文件的范围以各自原文为准；上游通知包含的资源列表不等于本仓库的实际资源列表。
+- **Electron 45.1.0**：开发与运行依赖通过 npm 安装，源码仓库不包含二进制运行时。
+- **Codex Maid Widget**：https://github.com/Feeesack/codex-maid-widget 。复用其四套八段互动 UI 音效（含 Kenney CC0 与上游 MIT），原始声明保留在 `Antigravity-Cat-Widget/assets/audio/codex-maid-widget/upstream/`。
+- **Kenney Interface Sounds / Impact Sounds**：https://kenney.nl/assets/interface-sounds 、https://kenney.nl/assets/impact-sounds （CC0）。
+- **aboutme-pets (`pets/gemini`) & `lokicorvus/crosspet`**：提供全部 100 套动态 WebP 精灵图与 96 条动作音效（CC BY-NC-SA 4.0，详情见 [ASSETS.md](ASSETS.md)）。`obs/export_obs_webm.py` 参考改编自上游 `spritesheet_to_video_pet.py`。
+- **Antigravity-Star-Suite**：本项目工程底座源自 `Monokumakuki/Antigravity-Star-Suite` (`v0.2.14`)，遵循 MIT 许可并保留原始版权信息；不授予 Google / Antigravity / Gemini 官方授权或关联声明。
