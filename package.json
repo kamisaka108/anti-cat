@@ -11,7 +11,8 @@
     "build:native": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-native.ps1",
     "build:installers": "node tools/build-installers.cjs",
     "verify:installers": "node tools/verify-installers.cjs",
-    "verify:connection": "node tools/verify-connection-port.cjs"
+    "verify:connection": "node tools/verify-connection-port.cjs",
+    "probe:quota": "node tools/probe-quota.cjs"
   },
   "devDependencies": {
     "electron": "45.1.0",
