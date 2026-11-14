@@ -19,7 +19,7 @@ else{
  const running=new Set();
  const settings=new SettingsManager(path.join(dataDir,"settings.json")),ledger=new UsageLedger({storagePath:path.join(dataDir,"usage-v2.json")}),sm=new WidgetStateMachine("offline"),adapter=new TranscriptAdapter(),audio=new AudioManager(),pack=new CharacterPack();
  const actionMenuTemplate=pack.listCategories().map(group=>({label:`${group.category} (${group.items.length})`,submenu:group.items.map(item=>({label:item.name+(item.hasAudio?" ♪":""),click:()=>send("widget:action",{actionId:item.id,force:true})}))}));
- function getLowestQuota(){const vals=settings.get("manualQuota")?[settings.get("manualPercent"),settings.get("manualWeeklyPercent")]:[quotaAdapter.snapshot.fiveHour,quotaAdapter.snapshot.weekly,quotaAdapter.snapshot.argonWeekly];const nums=vals.filter(v=>typeof v==="number"&&Number.isFinite(v));return nums.length?Math.min(...nums):null;}
+ function getLowestQuota(){const vals=settings.get("manualQuota")?[settings.get("manualPercent"),settings.get("manualWeeklyPercent"),settings.get("manualArgonPercent")]:[quotaAdapter.snapshot.fiveHour,quotaAdapter.snapshot.weekly,quotaAdapter.snapshot.argonWeekly,...(settings.get("showThirdPartyQuota")?[quotaAdapter.snapshot.thirdPartyWeekly]:[])];const nums=vals.filter(v=>typeof v==="number"&&Number.isFinite(v));return nums.length?Math.min(...nums):null;}
  const snapshot=()=>{ledger.quotaRemainingPercent=settings.get("manualQuota")===true?settings.get("manualPercent"):null;const effectiveScale=displayScale||settings.get("scale");const lowestQuota=getLowestQuota();return{artShift,dockSide,quotaWindows:quotaAdapter.snapshot,lowestQuota,facing,state:sm.currentState,persistentState:sm.persistentState,dialogue:dialogue.lines,settings:settings.getAll(),displayScale:effectiveScale,spriteSize:widgetBounds(effectiveScale),visibility:{supported:process.platform==="win32",foreground:foreground.state.kind,nativeAttached:foreground.state.attached===true,withinHost:!!hostArea},ledger:ledger.getSnapshot(),source,presets:audio.getPresetList()};};
  const send=(channel,data)=>{for(const w of [win,panel])if(w&&!w.isDestroyed())w.webContents.send(channel,data);};
  const publish=()=>send("widget:snapshot",snapshot());
@@ -80,7 +80,7 @@ else{
   win.setIgnoreMouseEvents(settings.get("clickThrough"),{forward:true});
  }
  function apply(partial){
-  const allowed=["scale","alwaysOnTop","reducedMotion","sound","actionAudio","volume","soundSet","bubbleOn","turnCostOn","turnCostDurationMs","clickThrough","snap","bubblePage","manualQuota","manualPercent","manualWeeklyPercent","hostWindowOnly","easterEggs"];
+  const allowed=["scale","alwaysOnTop","reducedMotion","sound","actionAudio","volume","soundSet","bubbleOn","turnCostOn","turnCostDurationMs","clickThrough","snap","bubblePage","showThirdPartyQuota","manualQuota","manualPercent","manualWeeklyPercent","manualArgonPercent","hostWindowOnly","easterEggs"];
   const oldScale=settings.get("scale"),oldHostOnly=settings.get("hostWindowOnly");
   if(!oldHostOnly&&partial?.hostWindowOnly===true&&win){const pos=win.getBounds();settings.update({x:pos.x,y:pos.y});}
   settings.update(Object.fromEntries(Object.entries(partial||{}).filter(([k])=>allowed.includes(k))));

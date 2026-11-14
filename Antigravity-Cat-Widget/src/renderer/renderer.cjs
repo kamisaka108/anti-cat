@@ -9,6 +9,7 @@
  function playActionAudio(url){stopActionAudio();if(!url||!snapshot?.settings.sound||snapshot.settings.actionAudio===false||snapshot.settings.volume<=0)return;const token=actionAudioToken;const audio=new Audio(url);audio.volume=snapshot.settings.volume;actionSound=audio;audio.onended=()=>{if(actionAudioToken===token&&actionSound===audio)actionSound=null;};audio.play().catch(()=>{});}
  function stopReaction(){clearTimeout(eggTimer);if(mascot.dataset.expression){delete mascot.dataset.expression;talkState=null;}if(activeOneShot?.expression){activeOneShot=null;stopActionAudio();syncSprite();}}
  const pages=["quota","talk","today","latest"],format=v=>typeof v==="number"?v.toLocaleString():"—";
+ function formatResetIn(ms){if(typeof ms!=="number"||!Number.isFinite(ms))return"";const diff=ms-Date.now();if(diff<=0)return"即将重置";const mins=Math.ceil(diff/60000);if(mins<60)return mins+"m";const hrs=Math.round(diff/3600000);if(hrs<24)return hrs+"h";return Math.round(diff/86400000)+"d";}
  function stopSound(){gesture++;if(currentSound){currentSound.pause();currentSound.currentTime=0;currentSound=null;}stopActionAudio();}
  async function play(kind){
   const token=++gesture;if(currentSound)currentSound.pause();if(!snapshot?.settings.sound||snapshot.settings.volume===0)return;
@@ -100,15 +101,27 @@
   if(temporary){$("title").textContent=temporary.title;$("value").hidden=false;$("value").textContent=temporary.body;$("detail").hidden=!temporary.detail;$("detail").textContent=temporary.detail||"";$("meta").textContent=temporary.meta||"";return;}
   if(selected==="quota"){
    $("quota").hidden=false;
-   for(const [suffix,value] of [["",s.manualQuota?s.manualPercent:snapshot.quotaWindows?.fiveHour],["-week",s.manualQuota?s.manualWeeklyPercent:snapshot.quotaWindows?.weekly]]){
+   const q=snapshot.quotaWindows||{},r=q.resetAt||{};
+   const showArgon=s.manualQuota?typeof s.manualArgonPercent==="number":Boolean(q.argonSeparate||typeof q.argonWeekly==="number");
+   const show3p=!s.manualQuota&&Boolean(s.showThirdPartyQuota);
+   $("row-argon").hidden=!showArgon;
+   $("row-3p").hidden=!show3p;
+   for(const [suffix,value,resetMs] of [["",s.manualQuota?s.manualPercent:q.fiveHour,s.manualQuota?null:r.fiveHour],["-week",s.manualQuota?s.manualWeeklyPercent:q.weekly,s.manualQuota?null:r.weekly],["-argon",s.manualQuota?s.manualArgonPercent:q.argonWeekly,s.manualQuota?null:r.argonWeekly],["-3p",q.thirdPartyWeekly,r.thirdPartyWeekly]]){
     const known=typeof value==="number";
     $("percent"+suffix).textContent=known?Math.round(value)+"%":"—";
     $("fill"+suffix).style.width=known?value+"%":"100%";$("track"+suffix).dataset.known=String(known);
     $("track"+suffix).dataset.level=!known?"unknown":value<=10?"critical":value<=30?"low":"normal";
     $("percent"+suffix).dataset.level=$("track"+suffix).dataset.level;
+    $("reset"+suffix).textContent=formatResetIn(resetMs);
     if(known)$("track"+suffix).setAttribute("aria-valuenow",value);else $("track"+suffix).removeAttribute("aria-valuenow");
    }
-   $("caption").textContent=s.manualQuota?"手动记录":snapshot.quotaWindows?.stale?"上次读取 · 待更新":snapshot.quotaWindows?.cached?"上次读取":"";
+   const notes=[];
+   if(s.manualQuota)notes.push("手动记录");
+   else{
+    if(q.stale)notes.push("上次读取 · 待更新");else if(q.cached)notes.push("上次读取");
+    if(q.status==="ready"&&!showArgon)notes.push("Argon 共用主池");
+   }
+   $("caption").textContent=notes.join(" · ");
    $("meta").textContent="";
   }else if(selected==="today"){
    $("title").textContent="今日用量 · 本机";$("value").hidden=false;$("value").textContent=format(l.todayTokens.total);$("detail").hidden=false;
