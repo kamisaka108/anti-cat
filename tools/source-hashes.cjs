@@ -10,7 +10,7 @@ function sourceHashes(root){
  for(const project of ["Antigravity-Cat-Widget","Antigravity-Dream-Skin"]){
   for(const item of ["src","package.json","assets"])walk(project+"/"+item);
  }
- for(const item of ["shared","tools","package.json","package-lock.json","启动星语挂件.cmd","启动星语皮肤.cmd"])walk(item);
+ for(const item of ["shared","tools","package.json","package-lock.json","启动星语挂件.cmd","启动星语皮肤.cmd","开启联动守护.cmd","关闭联动守护.cmd"])walk(item);
  return result;
 }
 module.exports={sourceHashes};

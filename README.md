@@ -42,14 +42,24 @@
 # 1. 安装依赖（含锁定版本 Electron 45.1.0 等）
 npm ci
 
-# 2. 编译窗口跟随原生辅助程序 ForegroundHost.exe
+# 2. 编译原生辅助程序（ForegroundHost.exe 与轻量联动守护 HostLinkWatcher.exe）
 npm run build:native
 
 # 3. 启动桌面挂件 / 皮肤控制面板 / 本地额度诊断
 npm run start:widget
 npm run start:skin
 npm run probe:quota
+
+# 4. （推荐）启用源码目录轻量联动守护（也可直接双击根目录 开启联动守护.cmd / 关闭联动守护.cmd）
+npm run watch:enable   # 注册登录静默自启并后台监听 Antigravity，开启时自动拉起桌宠 + 壁纸
+npm run watch:status   # 查看守护、宿主、插件与运行时缓存体积
+npm run watch:disable  # 取消开机自启并停止后台守护
+npm run watch:cleanup  # 手动退出桌宠与壁纸并清理运行时缓存
 ```
+
+联动守护生命周期说明：
+- 关闭 Antigravity 主窗口**缩小到系统托盘**（未彻底退出）时，桌宠与壁纸均正常保持运行；若桌宠勾选了“仅在 Antigravity 窗口内显示”，会自动随宿主窗口隐藏并在恢复时重新显现。
+- 在 Antigravity **右键系统托盘彻底退出**后，守护程序会依次向桌宠和壁纸发送 `--quit` 安全保存用量/撤销样式，并清理 `.antigravity-cat-widget/runtime` 与 `.antigravity-dream-skin/runtime` 运行时缓存及日志（严格保留 `settings.json` 与 `usage-v2.json`）。
 
 快捷键与常用操作：
 - `Ctrl+Alt+G`：唤回挂件；`Ctrl+Alt+Shift+G`：解除鼠标穿透。

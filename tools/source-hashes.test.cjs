@@ -7,7 +7,7 @@ test("verification fingerprint detects changed assets and added or removed sourc
   fs.writeFileSync(path.join(root,project,"package.json"),"{}");
  }
  for(const dir of ["shared","tools"])fs.mkdirSync(path.join(root,dir));
- for(const name of ["package.json","package-lock.json","启动星语挂件.cmd","启动星语皮肤.cmd"])fs.writeFileSync(path.join(root,name),"fixture");
+ for(const name of ["package.json","package-lock.json","启动星语挂件.cmd","启动星语皮肤.cmd","开启联动守护.cmd","关闭联动守护.cmd"])fs.writeFileSync(path.join(root,name),"fixture");
  const asset=path.join(root,"Antigravity-Cat-Widget/assets/idle.png"),added=path.join(root,"Antigravity-Dream-Skin/src/added.cjs");
  fs.writeFileSync(asset,"original");const initial=sourceHashes(root);
  fs.writeFileSync(asset,"changed");assert.notDeepEqual(sourceHashes(root),initial);
