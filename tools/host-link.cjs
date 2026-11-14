@@ -135,9 +135,31 @@ function ensureWatcherBuilt(root = repoRoot(), deps = {}) {
 
 function startWatcher(root = repoRoot(), deps = {}) {
   const exe = ensureWatcherBuilt(root, deps);
+  if (process.platform === "win32" && !deps.spawnOnly) {
+    try {
+      const exec = deps.exec || defaultExec;
+      const cmdLine = `"${exe}" "--root=${root}"`;
+      const psLiteral = (s) => `'${String(s).replace(/'/g, "''")}'`;
+      const psScript = [
+        "$ErrorActionPreference = 'Stop'",
+        `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psLiteral(cmdLine)}; CurrentDirectory = ${psLiteral(root)} }`,
+        "if ($r.ReturnValue -ne 0) { throw ('Win32_Process.Create failed: ' + $r.ReturnValue) }",
+        "Write-Output $r.ProcessId"
+      ].join("; ");
+      const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+      const pidText = exec("powershell", ["-NoProfile", "-EncodedCommand", encoded], { cwd: root, timeout: 8000 }).trim();
+      const pid = Number(pidText);
+      if (Number.isInteger(pid) && pid > 0) {
+        return { started: true, pid, exe, detachedFromJob: true };
+      }
+    } catch {
+      // Fallback to direct detached spawn when CIM is unavailable.
+    }
+  }
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(exe, [`--root=${root}`], {
+  const spawnFn = deps.spawn || spawn;
+  const child = spawnFn(exe, [`--root=${root}`], {
     cwd: root,
     env,
     detached: true,
@@ -145,7 +167,7 @@ function startWatcher(root = repoRoot(), deps = {}) {
     windowsHide: true
   });
   child.unref();
-  return { started: true, pid: child.pid, exe };
+  return { started: true, pid: child.pid, exe, detachedFromJob: false };
 }
 
 function stopWatcher(root = repoRoot(), deps = {}) {

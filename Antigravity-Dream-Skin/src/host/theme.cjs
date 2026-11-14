@@ -4,7 +4,8 @@ async function installTheme(config){
  if(window[key]){if(window[key].owner!==config.owner)throw new Error("皮肤由另一个运行实例管理");if(window[key].status().applied){window[key].update(config);return window[key].status();}window[key].destroy();}
  const root=document.querySelector("#root")||document.querySelector("#app");
  if(!root)return{applied:false,reason:"unsupported-root"};
- const image=new Image();image.src=config.image;await image.decode();
+ const image=new Image();
+ if(config.wallpaperEnabled!==false&&config.image){image.src=config.image;await image.decode();}
  if(!root.isConnected)return{applied:false,reason:"detached-root"};
  const saved=[],seen=new WeakSet();
  const protect=".monaco-editor,.cm-editor,.xterm,.integrated-terminal,textarea,pre,code,[contenteditable=true],[role=dialog],[role=menu],[role=listbox],[role=article],.prose,.markdown-body";
@@ -42,7 +43,7 @@ async function installTheme(config){
  function mark(el,attribute){if(!el.hasAttribute(attribute)){saved.push([el,attribute,null]);el.setAttribute(attribute,"");}}
  function variable(el,key,value){saved.push([el,"style:"+key,el.style.getPropertyValue(key),el.style.getPropertyPriority(key)]);el.style.setProperty(key,value);}
  function restore([el,attr,value,priority]){if(attr.startsWith("style:")){const k=attr.slice(6);value?el.style.setProperty(k,value,priority):el.style.removeProperty(k);}else value===null?el.removeAttribute(attr):el.setAttribute(attr,value);}
- mark(root,"data-agy-output-mode");mark(root,"data-agy-dream-root");mark(root,"data-agy-dream-clear");
+ mark(root,"data-agy-output-mode");mark(root,"data-agy-wallpaper");mark(root,"data-agy-dream-root");mark(root,"data-agy-dream-clear");
  const nativeBackgrounds=new WeakMap([[root,getComputedStyle(root).backgroundColor]]);
  function surfaceBackground(el){
   for(let node=el;node;node=node.parentElement){const bg=nativeBackgrounds.get(node)||getComputedStyle(node).backgroundColor;if(bg!=="transparent"&&bg!=="rgba(0, 0, 0, 0)")return bg;}
@@ -65,11 +66,14 @@ async function installTheme(config){
   const welcome=pane&&[...pane.querySelectorAll("div")].find(e=>e.classList.contains("pt-[30vh]"));
   if(welcome)mark(welcome,"data-agy-dream-welcome");
   const region=pane||root,r=region.getBoundingClientRect();
- Object.assign(layer.style,{inset:"auto",left:r.left+"px",top:r.top+"px",width:r.width+"px",height:r.height+"px",borderRadius:pane?"22px":"0"});
+  const showWallpaper=config.wallpaperEnabled!==false&&Boolean(config.image||image.src);
+  Object.assign(layer.style,{inset:"auto",left:r.left+"px",top:r.top+"px",width:r.width+"px",height:r.height+"px",borderRadius:pane?"22px":"0",display:showWallpaper?"block":"none"});
   if(resize&&geometryTarget!==region){if(geometryTarget&&geometryTarget!==root)resize.unobserve(geometryTarget);resize.observe(region);geometryTarget=region;}
-  const factor=(config.fit==="contain"?Math.min(r.width/image.naturalWidth,r.height/image.naturalHeight):Math.max(r.width/image.naturalWidth,r.height/image.naturalHeight))*(config.zoom??1);
-  layer.style.backgroundSize="100% 100%,"+Math.round(image.naturalWidth*factor)+"px "+Math.round(image.naturalHeight*factor)+"px";
-  layer.style.backgroundPosition="center,"+(config.positionX??50)+"% "+(config.positionY??50)+"%";
+  if(showWallpaper&&image.naturalWidth>0&&image.naturalHeight>0){
+   const factor=(config.fit==="contain"?Math.min(r.width/image.naturalWidth,r.height/image.naturalHeight):Math.max(r.width/image.naturalWidth,r.height/image.naturalHeight))*(config.zoom??1);
+   layer.style.backgroundSize="100% 100%,"+Math.round(image.naturalWidth*factor)+"px "+Math.round(image.naturalHeight*factor)+"px";
+   layer.style.backgroundPosition="center,"+(config.positionX??50)+"% "+(config.positionY??50)+"%";
+  }
   return{region,scope:pane||root,width:r.width,height:r.height};
  }
  function scan(){
@@ -115,7 +119,30 @@ async function installTheme(config){
   }
  }
  function schedule(){clearTimeout(timer);timer=setTimeout(scan,160);}
- function update(next){config=next;root.setAttribute("data-agy-output-mode",config.outputMode==="glass"?"glass":"transparent");layer.style.opacity=String(config.opacity??.55);layer.style.backgroundColor="transparent";layer.style.backgroundImage='linear-gradient(rgba(20,15,35,'+config.scrim+'),rgba(20,15,35,'+config.scrim+')),url("'+config.image+'")';layer.style.backgroundSize=config.fit==="adaptive"?"100% 100%,cover":"100% 100%,"+config.fit;layer.style.backgroundColor=config.fit==="adaptive"?(dark?"#242033":"#ede4f7"):"transparent";scan();}
+ function update(next){
+  config=next;
+  const showWallpaper=config.wallpaperEnabled!==false&&Boolean(config.image||image.src);
+  root.setAttribute("data-agy-output-mode",config.outputMode==="glass"?"glass":"transparent");
+  root.setAttribute("data-agy-wallpaper",showWallpaper?"on":"off");
+  if(showWallpaper){
+   const imgUrl=config.image||image.src;
+   if(config.image&&image.src!==config.image){
+    image.src=config.image;
+    image.decode().then(()=>{if(active)geometry();},()=>{});
+   }
+   layer.style.display="block";
+   layer.style.opacity=String(config.opacity??.55);
+   layer.style.backgroundImage='linear-gradient(rgba(20,15,35,'+config.scrim+'),rgba(20,15,35,'+config.scrim+')),url("'+imgUrl+'")';
+   layer.style.backgroundSize=config.fit==="adaptive"?"100% 100%,cover":"100% 100%,"+config.fit;
+   layer.style.backgroundColor=config.fit==="adaptive"?(dark?"#242033":"#ede4f7"):"transparent";
+  }else{
+   layer.style.display="none";
+   layer.style.opacity="0";
+   layer.style.backgroundImage="none";
+   layer.style.backgroundColor="transparent";
+  }
+  scan();
+ }
  function destroy(){
   active=false;clearTimeout(timer);observer?.disconnect();resize?.disconnect();layer.remove();style.remove();document.documentElement.classList.remove("agy-dream-active-v2");
   for(const entry of saved.reverse())restore(entry);
@@ -124,7 +151,7 @@ async function installTheme(config){
  }
  document.head.append(style);document.body.prepend(layer);document.documentElement.classList.add("agy-dream-active-v2");
  update(config);observer=new MutationObserver(schedule);observer.observe(root,{childList:true,subtree:true});resize=new ResizeObserver(schedule);resize.observe(root);
- const status=()=>({applied:active&&root.isConnected&&layer.isConnected&&style.isConnected,protected:root.querySelectorAll("[data-agy-dream-protect]").length,surfaces:root.querySelectorAll("[data-agy-dream-clear]").length,trackedChanges:saved.length});
+ const status=()=>({applied:active&&root.isConnected&&layer.isConnected&&style.isConnected,wallpaperEnabled:config.wallpaperEnabled!==false,protected:root.querySelectorAll("[data-agy-dream-protect]").length,surfaces:root.querySelectorAll("[data-agy-dream-clear]").length,trackedChanges:saved.length});
  window[key]={update,destroy,status,owner:config.owner};return status();
 }
 module.exports={installTheme};

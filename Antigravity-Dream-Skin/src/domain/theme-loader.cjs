@@ -11,6 +11,6 @@ class DreamSkinThemeLoader{
   if(hash!==this.manifest.sha256)throw new Error("壁纸校验失败，原文件可能被更改");
   return{...this.manifest,file:p,verified:true};
  }
- payload(settings){const m=this.verifyIntegrity();return{version:2,outputMode:settings.outputMode==="glass"?"glass":"transparent",positionX:Math.max(0,Math.min(100,settings.positionX??50)),positionY:Math.max(0,Math.min(100,settings.positionY??50)),zoom:Math.max(1,Math.min(2,settings.zoom??1)),opacity:Math.max(0,Math.min(100,settings.opacity??55))/100,fit:["cover","contain","adaptive"].includes(settings.fit)?settings.fit:"adaptive",scrim:Math.max(0,Math.min(60,settings.scrim??12))/100,image:"data:image/png;base64,"+fs.readFileSync(m.file).toString("base64")};}
+ payload(settings){const wallpaperEnabled=settings.wallpaperEnabled!==false;const base={version:2,wallpaperEnabled,outputMode:settings.outputMode==="glass"?"glass":"transparent",positionX:Math.max(0,Math.min(100,settings.positionX??50)),positionY:Math.max(0,Math.min(100,settings.positionY??50)),zoom:Math.max(1,Math.min(2,settings.zoom??1)),opacity:Math.max(0,Math.min(100,settings.opacity??55))/100,fit:["cover","contain","adaptive"].includes(settings.fit)?settings.fit:"adaptive",scrim:Math.max(0,Math.min(60,settings.scrim??12))/100};if(!wallpaperEnabled)return{...base,image:null};const m=this.verifyIntegrity();return{...base,image:"data:image/png;base64,"+fs.readFileSync(m.file).toString("base64")};}
 }
 module.exports={DreamSkinThemeLoader};

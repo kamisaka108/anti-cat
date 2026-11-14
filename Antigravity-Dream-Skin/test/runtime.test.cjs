@@ -106,3 +106,19 @@ test('wallpaper positioning and zoom survive restart and clamp invalid ranges',(
  s.update({positionX:-1,positionY:999,zoom:99});assert.equal(s.get('positionX'),0);assert.equal(s.get('positionY'),100);assert.equal(s.get('zoom'),2);
  const payload=new DreamSkinThemeLoader().payload(restored.getAll());assert.equal(payload.positionX,12);assert.equal(payload.positionY,73);assert.equal(payload.zoom,1.4);
 });
+
+test('wallpaperEnabled defaults to true, persists false, and skips image payload in border-only mode',()=>{
+ const file=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'dream-wp-toggle-')),'settings.json'),s=new DreamSkinSettings(file);
+ assert.equal(s.get('wallpaperEnabled'),true);
+ s.update({enabled:true,wallpaperEnabled:false});
+ const restored=new DreamSkinSettings(file);
+ assert.equal(restored.get('enabled'),true);
+ assert.equal(restored.get('wallpaperEnabled'),false);
+ const loader=new DreamSkinThemeLoader();
+ const borderOnly=loader.payload(restored.getAll());
+ assert.equal(borderOnly.wallpaperEnabled,false);
+ assert.equal(borderOnly.image,null);
+ s.update({wallpaperEnabled:'invalid'});
+ assert.equal(s.get('wallpaperEnabled'),true);
+ assert(loader.payload(s.getAll()).image.startsWith('data:image/png;base64,'));
+});

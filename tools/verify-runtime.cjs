@@ -306,9 +306,17 @@ async function main(){
    assert.equal((await host.evaluate(installTheme,payload)).applied,true);
    await assert.rejects(host.evaluate(installTheme,{...payload,owner:"another-controller"}),/另一个运行实例/);
    assert.equal(await host.locator("#agy-dream-wallpaper-v2").count(),1);
+   await host.evaluate(installTheme,{...payload,wallpaperEnabled:false,image:null});
+   assert.equal(await host.evaluate(()=>window.__agyDreamSkinV2.status().wallpaperEnabled),false);
+   assert.equal(await host.evaluate(()=>document.getElementById("root").getAttribute("data-agy-wallpaper")),"off");
+   assert.equal(await host.evaluate(()=>getComputedStyle(document.getElementById("agy-dream-wallpaper-v2")).display),"none");
+   await host.evaluate(installTheme,{...payload,wallpaperEnabled:true});
+   assert.equal(await host.evaluate(()=>window.__agyDreamSkinV2.status().wallpaperEnabled),true);
+   assert.equal(await host.evaluate(()=>document.getElementById("root").getAttribute("data-agy-wallpaper")),"on");
+   assert.notEqual(await host.evaluate(()=>getComputedStyle(document.getElementById("agy-dream-wallpaper-v2")).display),"none");
    await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
-   assert.equal(await host.locator("[data-agy-dream-root],[data-agy-dream-clear],[data-agy-dream-protect],#agy-dream-style-v2").count(),0);
-   report.checks.push("root-remount-and-removed-layer-repair","dom-owner-conflict-no-duplicate-or-residue");
+   assert.equal(await host.locator("[data-agy-dream-root],[data-agy-dream-clear],[data-agy-dream-protect],[data-agy-wallpaper],#agy-dream-style-v2").count(),0);
+   report.checks.push("root-remount-and-removed-layer-repair","dom-owner-conflict-no-duplicate-or-residue","wallpaper-disabled-border-only-toggle");
    const port=Number(fs.readFileSync(path.join(profile,"DevToolsActivePort"),"utf8").split("\n")[0]);
    const targets=await(await fetch("http://127.0.0.1:"+port+"/json/list")).json();
    const target=targets.find(t=>t.type==="page"&&t.url==="about:blank");
@@ -357,7 +365,14 @@ async function main(){
     await host.locator("aside button").evaluate(e=>e.setAttribute("aria-selected","false"));
     assert.equal(await host.locator("aside button").evaluate(e=>getComputedStyle(e).backgroundImage),"none");
     assert.equal(await host.locator("aside [data-agy-dream-clear],aside[data-agy-dream-chrome]").count(),0);
+    await host.evaluate(installTheme,{...payload,wallpaperEnabled:false,image:null});
+    assert.equal(await host.locator("#agy-dream-wallpaper-v2").evaluate(e=>getComputedStyle(e).display),"none");
+    assert.equal(await host.locator(".agy-sheet").evaluate(e=>getComputedStyle(e).borderRadius),"22px");
+    assert.equal(await host.locator(".surface-composer").evaluate(e=>getComputedStyle(e).borderRadius),"22px");
+    assert.match(await host.locator(".surface-composer").evaluate(e=>getComputedStyle(e).backdropFilter),/blur\(22px\)/);
+    assert.notEqual(await host.locator("aside").evaluate(e=>getComputedStyle(e).backgroundImage),"none");
     await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
+    assert.equal(await host.locator("[data-agy-wallpaper]").count(),0);
    }
    report.checks.push("wallpaper-contained-in-main-workspace-sidebar-texture-with-text-colors-preserved-1280-and-900");
    await host.setContent('<html><head></head><body><main style="background:#123456">Unknown host layout</main></body></html>');
