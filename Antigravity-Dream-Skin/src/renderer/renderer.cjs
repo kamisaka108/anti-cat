@@ -6,13 +6,13 @@
   let panTimer;
   let drag = null;
   let draft = null;
-  const original = { ...data.settings };
+  const original = JSON.parse(JSON.stringify(data.settings));
   let pending = Promise.resolve();
 
   const PRESET_PREVIEW_COLORS = {
-    "violet-night": { surface: "#211e2d", accent: "#b99bea", card: "rgba(39,34,54,.84)" },
-    "polar-terminal": { surface: "#161d29", accent: "#76b3fa", card: "rgba(22,29,41,.86)" },
-    "midnight-cafe": { surface: "#221915", accent: "#f0b36a", card: "rgba(34,25,21,.86)" },
+    "violet-night": { surface: "#211e2d", accent: "#b99bea", border: "rgba(185,155,234,.48)", soft: "#ece4f8", card: "rgba(39,34,54,.84)" },
+    "polar-terminal": { surface: "#161d29", accent: "#76b3fa", border: "rgba(118,179,250,.48)", soft: "#e2eefb", card: "rgba(22,29,41,.86)" },
+    "midnight-cafe": { surface: "#221915", accent: "#f0b36a", border: "rgba(240,179,106,.48)", soft: "#faecd9", card: "rgba(34,25,21,.86)" },
   };
 
   function renderAsset() {
@@ -33,15 +33,25 @@
   function render() {
     const s = { ...data.settings, ...draft };
     const wpOn = s.wallpaperEnabled !== false;
+    const colors =
+      s.themePreset === "custom"
+        ? {
+            surface: s.customPrimaryColor || "#211e2d",
+            accent: s.customAccentColor || "#b99bea",
+            border: (s.customAccentColor || "#b99bea") + "78",
+            soft: "#ede8f8",
+            card: "rgba(28,28,36,.84)",
+          }
+        : PRESET_PREVIEW_COLORS[s.themePreset] || PRESET_PREVIEW_COLORS["violet-night"];
+    document.documentElement.style.setProperty("--preview-accent", colors.accent);
+    document.documentElement.style.setProperty("--preview-border", colors.border);
+    document.documentElement.style.setProperty("--preview-soft", colors.soft);
     const stage = document.querySelector(".stage");
     if (stage) {
       stage.dataset.wallpaper = wpOn ? "on" : "off";
-      const colors =
-        s.themePreset === "custom"
-          ? { surface: s.customPrimaryColor || "#211e2d", accent: s.customAccentColor || "#b99bea", card: "rgba(28,28,36,.84)" }
-          : PRESET_PREVIEW_COLORS[s.themePreset] || PRESET_PREVIEW_COLORS["violet-night"];
       stage.style.setProperty("--preview-surface", colors.surface);
       stage.style.setProperty("--preview-accent", colors.accent);
+      stage.style.setProperty("--preview-border", colors.border);
       stage.style.setProperty("--preview-card", colors.card);
     }
 
@@ -103,20 +113,23 @@
     return pending;
   }
 
+  function flushPendingScrim() {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    save({ scrim: Number($("scrim").value) });
+  }
+
   document.querySelectorAll("[data-theme-preset]").forEach((btn) => {
     btn.onclick = () => {
+      flushPendingScrim();
       const preset = btn.dataset.themePreset;
       const wpId = btn.dataset.wallpaperId;
       if (preset === "custom") {
         save({ themePreset: "custom" }, "已切换到 DIY 自选色板");
       } else {
         const patch = { themePreset: preset };
-        if (wpId && data.settings.wallpaperSource !== "custom") {
-          patch.wallpaperId = wpId;
-          patch.fit = wpId === "gemini-character-sheet-v1" ? "contain" : "cover";
-        } else if (wpId) {
-          patch.wallpaperId = wpId;
-        }
+        if (wpId) patch.wallpaperId = wpId;
         save(patch, "已切换主题风格");
       }
     };
@@ -126,6 +139,8 @@
   $("customAccentColor").oninput = () => save({ themePreset: "custom", customAccentColor: $("customAccentColor").value });
 
   $("pick-wallpaper").onclick = async () => {
+    flushPendingScrim();
+    await pending;
     try {
       const res = await api.pickWallpaper();
       if (!res?.canceled && res.snapshot) {
@@ -139,17 +154,18 @@
     }
   };
   $("use-preset-wallpaper").onclick = () => {
+    flushPendingScrim();
     const presetMeta = (data.presets || []).find((p) => p.themePreset === data.settings.themePreset);
     save({
       wallpaperSource: "preset",
       wallpaperEnabled: true,
       wallpaperId: presetMeta?.wallpaperId || data.settings.wallpaperId || "gemini-character-sheet-v1",
-      fit: presetMeta?.defaultFit || "cover",
     }, "已切回主题壁纸");
   };
 
   $("undo").onclick = () => {
     clearTimeout(timer);
+    timer = null;
     clearTimeout(panTimer);
     panTimer = null;
     draft = null;
@@ -157,6 +173,7 @@
   };
   $("defaults").onclick = () => {
     clearTimeout(timer);
+    timer = null;
     clearTimeout(panTimer);
     panTimer = null;
     draft = null;
@@ -177,10 +194,14 @@
     $("scrim-value").textContent = scrim + "%";
     $("shade").style.opacity = scrim / 100;
     clearTimeout(timer);
-    timer = setTimeout(() => save({ scrim }), 200);
+    timer = setTimeout(() => {
+      timer = null;
+      save({ scrim });
+    }, 200);
   };
   $("scrim").onchange = () => {
     clearTimeout(timer);
+    timer = null;
     save({ scrim: Number($("scrim").value) });
   };
   $("restore").onclick = () => {

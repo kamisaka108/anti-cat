@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.2.1 · Dream Skin 分壁纸遮罩档案与主题边框调优 / 2026-11-16
+
+- **每张壁纸独立保存遮罩与构图设定**：`DreamSkinSettings` 新增 `wallpaperProfiles`，按壁纸键（`gemini-character-sheet-v1`、`polar-terminal`、`midnight-cafe` 与本地自定义 `custom`）分别持久化 `scrim`（遮罩暗度）、`opacity`、`fit`、`positionX`、`positionY`、`zoom`，切换壁纸/预设或重开后各自独立恢复，兼容迁移旧版扁平 `settings.json`。
+- **防抖切换竞态修复与边框色一致性优化**：切换预设或壁纸来源前先提交挂起的遮罩滑动防抖值；补全控制面板预览区 `.stage` 与宿主 `:root` 门户层（弹窗/菜单 `--border`/`--ring`/`--input`/`--sidebar-border`）随三款预设主题自动切换边框与高亮色（星紫=粉紫、极夜=冰蓝、咖啡=琥珀），修复 DIY 浅色模式沿用硬编码紫框及重复 `update()` 累积 `saved[]` 的问题；清晰标示 DIY 自选色板未修改前默认沿用暗夜星紫基调。
+
 ## 1.2.0 · 情景调度 · 双分支皮肤与低耗 AI 伴侣 / 2026-11-16
 
 ### 桌面挂件与情景体验（Phase 1）

@@ -100,6 +100,7 @@ async function installTheme(config) {
   if (!root.isConnected) return { applied: false, reason: "detached-root" };
 
   const saved = [];
+  const recordedVars = new WeakMap();
   const seen = new WeakSet();
   const protect =
     ".monaco-editor,.cm-editor,.xterm,.integrated-terminal,textarea,pre,code,[contenteditable=true],[role=dialog],[role=menu],[role=listbox],[role=article],.prose,.markdown-body";
@@ -156,12 +157,21 @@ async function installTheme(config) {
     }
   }
   function variable(el, keyName, value) {
-    saved.push([el, "style:" + keyName, el.style.getPropertyValue(keyName), el.style.getPropertyPriority(keyName)]);
+    let vars = recordedVars.get(el);
+    if (!vars) {
+      vars = new Set();
+      recordedVars.set(el, vars);
+    }
+    if (!vars.has(keyName)) {
+      vars.add(keyName);
+      saved.push([el, "style:" + keyName, el.style.getPropertyValue(keyName), el.style.getPropertyPriority(keyName)]);
+    }
     el.style.setProperty(keyName, value);
   }
   function restore([el, attr, value, priority]) {
     if (attr.startsWith("style:")) {
       const k = attr.slice(6);
+      recordedVars.get(el)?.delete(k);
       value ? el.style.setProperty(k, value, priority) : el.style.removeProperty(k);
     } else value === null ? el.removeAttribute(attr) : el.setAttribute(attr, value);
   }
@@ -226,10 +236,15 @@ async function installTheme(config) {
       "--secondary": p.secondary,
       "--sidebar": p.sidebar,
       "--sidebar-muted": p.sidebarMuted,
+      "--sidebar-border": p.uiBorder,
+      "--input": p.uiBorder,
       "--border": p.border,
       "--ring": p.ring,
     };
-    for (const [name, value] of Object.entries(rootVars)) variable(root, name, value);
+    for (const [name, value] of Object.entries(rootVars)) {
+      variable(document.documentElement, name, value);
+      variable(root, name, value);
+    }
   };
 
   let active = true;

@@ -249,16 +249,26 @@ async function main(){
   await skinPage.waitForFunction(()=>document.getElementById("saved").textContent.includes("已恢复"));
   await skinPage.waitForTimeout(300);
   assert.deepEqual((await skinPage.evaluate(()=>window.dreamApi.get())).settings,initialSkinSettings);
+  await skinPage.locator("#scrim").fill("50");await skinPage.waitForTimeout(300);
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,50);
   await skinPage.locator('[data-theme-preset="polar-terminal"]').click();
   await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="polar-terminal");
   assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.wallpaperId,"polar-terminal");
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,12);
+  await skinPage.locator("#scrim").fill("24");await skinPage.waitForTimeout(300);
+  await skinPage.locator('[data-theme-preset="violet-night"]').click();
+  await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="violet-night");
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,50);
+  await skinPage.locator('[data-theme-preset="polar-terminal"]').click();
+  await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="polar-terminal");
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,24);
   await skinPage.locator('[data-theme-preset="midnight-cafe"]').click();
   await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="midnight-cafe");
   await skinPage.locator('[data-theme-preset="custom"]').click();
   await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="custom");
   await skinPage.locator("#scrim").fill("85");await skinPage.waitForTimeout(300);
   assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,85);
-  report.checks.push("dream-dual-branch-presets-diy-palette-and-scrim-85");
+  report.checks.push("dream-dual-branch-presets-diy-palette-and-scrim-85","dream-per-wallpaper-scrim-profiles");
   await skinPage.locator('button[data-fit="cover"]').click();
   await skinPage.locator("#defaults").click();
   await skinPage.waitForFunction(()=>document.getElementById("saved").textContent.includes("已恢复默认"));
@@ -395,10 +405,14 @@ async function main(){
    }
    report.checks.push("wallpaper-contained-in-main-workspace-sidebar-texture-with-text-colors-preserved-1280-and-900");
    await host.setContent('<html><head><style>body{margin:0}#root{display:flex;height:100vh;background:#18181b;color:#eee}.agy-sheet{flex:1;height:100%}</style></head><body><div id="root"><div class="agy-sheet">Dark theme host</div></div></body></html>');
-   for(const [presetId,wpId,expectedSurface] of [["polar-terminal","polar-terminal","rgb(22, 29, 41)"],["midnight-cafe","midnight-cafe","rgb(34, 25, 21)"]]){
+   for(const [presetId,wpId,expectedSurface,expectedAccent] of [["polar-terminal","polar-terminal","rgb(22, 29, 41)","#76b3fa"],["midnight-cafe","midnight-cafe","rgb(34, 25, 21)","#f0b36a"]]){
     const themePayload=new DreamSkinThemeLoader().payload({themePreset:presetId,wallpaperId:wpId,scrim:85,fit:"cover"});
     await host.evaluate(installTheme,themePayload);
     assert.equal(await host.evaluate(()=>getComputedStyle(document.body).backgroundColor),expectedSurface);
+    assert.equal(await host.evaluate(()=>document.documentElement.style.getPropertyValue("--ring").trim()),expectedAccent);
+    const trackedAfterMount=await host.evaluate(()=>window.__agyDreamSkinV2.status().trackedChanges);
+    await host.evaluate(installTheme,{...themePayload,scrim:0.42});
+    assert.equal(await host.evaluate(()=>window.__agyDreamSkinV2.status().trackedChanges),trackedAfterMount);
     await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
    }
    report.checks.push("polar-terminal-and-midnight-cafe-dark-theme-palettes-apply-and-clean-up");

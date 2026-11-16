@@ -153,10 +153,57 @@ test('dual-branch presets polar-terminal and midnight-cafe validate hashes and D
  assert.equal(customPayload.themePreset,'custom');
  assert.equal(customPayload.palette.dark.surface,'#18222d');
  assert.equal(customPayload.palette.dark.accent,'#ff9ec4');
+ assert.equal(customPayload.palette.light.border,'#ff9ec43b');
+ assert(customPayload.palette.light.accent!=='#b99bea');
  assert(customPayload.image.startsWith('data:image/png;base64,'));
 
  s.update({wallpaperEnabled:false});
  const borderCustom=loader.payload(s.getAll());
  assert.equal(borderCustom.image,null);
  assert.equal(borderCustom.palette.dark.surface,'#18222d');
+});
+
+test('each wallpaper saves its own scrim and framing profile independently across switches and restarts',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dream-wp-profiles-'));
+ const file=path.join(dir,'settings.json');
+ const s=new DreamSkinSettings(file);
+
+ s.update({scrim:48,fit:'contain',zoom:1.3});
+ assert.equal(s.get('scrim'),48);
+
+ s.update({themePreset:'polar-terminal',wallpaperId:'polar-terminal'});
+ assert.equal(s.get('scrim'),12);
+ assert.equal(s.get('fit'),'cover');
+ s.update({scrim:6,opacity:72});
+
+ s.update({themePreset:'midnight-cafe',wallpaperId:'midnight-cafe'});
+ assert.equal(s.get('scrim'),12);
+ s.update({scrim:28});
+
+ s.update({themePreset:'custom',wallpaperSource:'custom',customWallpaperPath:path.join(dir,'wall.png')});
+ assert.equal(s.get('scrim'),20);
+ s.update({scrim:66,positionX:25});
+
+ s.update({wallpaperSource:'preset',themePreset:'violet-night',wallpaperId:'gemini-character-sheet-v1'});
+ assert.equal(s.get('scrim'),48);
+ assert.equal(s.get('fit'),'contain');
+ assert.equal(s.get('zoom'),1.3);
+
+ const reloaded=new DreamSkinSettings(file);
+ assert.equal(reloaded.get('scrim'),48);
+ reloaded.update({themePreset:'polar-terminal',wallpaperId:'polar-terminal'});
+ assert.equal(reloaded.get('scrim'),6);
+ assert.equal(reloaded.get('opacity'),72);
+ reloaded.update({themePreset:'midnight-cafe',wallpaperId:'midnight-cafe'});
+ assert.equal(reloaded.get('scrim'),28);
+ reloaded.update({wallpaperSource:'custom'});
+ assert.equal(reloaded.get('scrim'),66);
+ assert.equal(reloaded.get('positionX'),25);
+
+ const legacyFile=path.join(dir,'legacy.json');
+ fs.writeFileSync(legacyFile,JSON.stringify({themePreset:'polar-terminal',wallpaperId:'polar-terminal',scrim:37,fit:'contain'}));
+ const migrated=new DreamSkinSettings(legacyFile);
+ assert.equal(migrated.get('scrim'),37);
+ assert.equal(migrated.get('wallpaperProfiles')['polar-terminal'].scrim,37);
+ assert.equal(migrated.get('wallpaperProfiles')['midnight-cafe'].scrim,12);
 });

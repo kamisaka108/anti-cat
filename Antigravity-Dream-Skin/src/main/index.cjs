@@ -137,6 +137,7 @@ if (!app.requestSingleInstanceLock()) {
       "customWallpaperPath",
       "customPrimaryColor",
       "customAccentColor",
+      "wallpaperProfiles",
     ];
     const allowed = Object.fromEntries(Object.entries(partial || {}).filter(([k]) => allowedKeys.includes(k)));
     settings.update(allowed);
@@ -158,7 +159,6 @@ if (!app.requestSingleInstanceLock()) {
       wallpaperSource: "custom",
       wallpaperEnabled: true,
       customWallpaperPath: imported.file,
-      fit: "cover",
     });
     updateTrayMenu();
     await controller.update(settings.getAll());

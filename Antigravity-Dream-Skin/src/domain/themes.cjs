@@ -333,11 +333,54 @@ function buildCustomPalette(primaryInput, accentInput) {
     adaptiveBg: surface,
   };
 
+  const lightSurface = mixHex("#ffffff", primary, 0.06);
+  const lightAccent = mixHex(accent, "#2b2438", 0.16);
+  const lightAccentSoft = mixHex(accent, "#ffffff", 0.08);
+  const [lar, lag, lab] = parseHexRgb(lightSurface);
+  const lightPalette = {
+    surface: lightSurface,
+    selected: mixHex("#ffffff", accent, 0.2),
+    reading: "#fffffff5",
+    hover: accent + "24",
+    glass: `linear-gradient(165deg,#fffffff9,${mixHex("#ffffff", accent, 0.18)}66)`,
+    baseBg: lightSurface,
+    cardBg: "rgba(255,255,255,.94)",
+    chromeBg: `rgba(${lar},${lag},${lab},.82)`,
+    background: mixHex("#ffffff", accent, 0.03),
+    card: "#ffffff",
+    popover: "#ffffff",
+    muted: mixHex("#ffffff", accent, 0.1),
+    secondary: mixHex("#ffffff", accent, 0.15),
+    sidebar: lightSurface,
+    sidebarMuted: mixHex("#ffffff", accent, 0.2),
+    border: accent + "3b",
+    ring: lightAccent,
+    accent: lightAccent,
+    accentSoft: lightAccentSoft,
+    focusRing: lightAccent,
+    uiBorder: accent + "38",
+    sheetBorder: accent + "26",
+    composerBorder: accent + "2e",
+    composerGlow: accentSoft + "29",
+    glassSegmentGlow: accentSoft + "24",
+    shadowDeep: "#14142220",
+    shadowSoft: "#14142214",
+    dialogShadow: "#14142230",
+    sidebarGlow: accent + "1f",
+    sidebarStripe: accent + "08",
+    selectedSpark: accentSoft + "55",
+    selectedStripe: accent + "19",
+    selectedGradA: accent + "24",
+    selectedGradB: accentSoft + "15",
+    scrimRgb: `${pr},${pg},${pb}`,
+    adaptiveBg: mixHex("#ffffff", accent, 0.12),
+  };
+
   return {
     id: "custom",
     label: "自定义 DIY 色板",
     dark: darkPalette,
-    light: BUILTIN_PRESETS["violet-night"].light,
+    light: lightPalette,
   };
 }
 
