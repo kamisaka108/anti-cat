@@ -90,7 +90,32 @@ internal static class ForegroundHost {
         if(above!=IntPtr.Zero&&IsTopmost(above))above=IntPtr.Zero;
         SetWindowPos(widget,above,0,0,0,0,0x0213);
     }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr w, StringBuilder text, int maxLength);
+    private static string JsonEscape(string s) {
+        if (string.IsNullOrEmpty(s)) return "";
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (char c in s) {
+            if (c == '\\') sb.Append("\\\\");
+            else if (c == '"') sb.Append("\\\"");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\r') sb.Append("\\r");
+            else if (c == '\t') sb.Append("\\t");
+            else if (!char.IsControl(c)) sb.Append(c);
+        }
+        return sb.ToString();
+    }
     private static void Main(string[] args) {
+        if (args.Length >= 1 && args[0] == "--foreground-meta") {
+            IntPtr fg = GetForegroundWindow();
+            uint fgPid = 0;
+            if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+            string app = "";
+            try { if (fgPid != 0) using (var p = Process.GetProcessById((int)fgPid)) app = p.ProcessName ?? ""; } catch {}
+            var title = new StringBuilder(256);
+            if (fg != IntPtr.Zero) GetWindowText(fg, title, title.Capacity);
+            Console.WriteLine("{\"app\":\"" + JsonEscape(app) + "\",\"title\":\"" + JsonEscape(title.ToString()) + "\"}");
+            return;
+        }
         int parentId;
         if(args.Length<1||!Int32.TryParse(args[0],out parentId))return;
         EnablePhysicalCoordinates();

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "polar-terminal",
+  "name": "极夜终端 · 深蓝灰",
+  "kind": "image",
+  "file": "wallpaper.png",
+  "width": 1672,
+  "height": 941,
+  "sha256": "74b77404462a0fde15a4f63402b7ec25e3a95bc196b9bf796fb788e1fd3c2304",
+  "status": "generated-preset",
+  "defaultFit": "cover",
+  "defaultPosition": "center",
+  "background": "#161D29",
+  "motion": false,
+  "generation": "built-in imagegen",
+  "hostVerified": false,
+  "ui": {
+    "welcomeSurfaceOpacity": 0.9,
+    "editorSurfaceOpacity": 0.97,
+    "terminalSurfaceOpacity": 1,
+    "scrim": 0.14
+  },
+  "provenance": {
+    "characterReference": "Antigravity-Dream-Skin/assets/wallpapers/gemini-character-sheet-v1/wallpaper.png",
+    "redistributionRights": "not independently established"
+  }
+}

@@ -12,8 +12,11 @@
 
 - 参考设计：提供者记录为 ZipZipPipe 的 Gemini 星语猫姬（未代表 Google 或原设官方背书）。
 - 留存静态角色图：`Antigravity-Cat-Widget/assets/character-packs/gemini-star-v1/` 与 `Antigravity-Cat-Widget/assets/characters/gemini-bust-idle-v3.png`。
-- 织梦壁纸：`Antigravity-Dream-Skin/assets/wallpapers/gemini-character-sheet-v1/wallpaper.png`（含提示词与 SHA-256）。
-- 上述原版图像与壁纸延续上游非商用运行与展示边界，不单独授予 MIT、CC0 或商业再许可；原设及第三方权利归各权利人。
+- 织梦壁纸预设包：
+  - `Antigravity-Dream-Skin/assets/wallpapers/gemini-character-sheet-v1/wallpaper.png`（暗夜星紫 · 设定集，含提示词与 SHA-256）。
+  - `Antigravity-Dream-Skin/assets/wallpapers/polar-terminal/wallpaper.png`（极夜终端 · 深蓝灰，含提示词与 SHA-256 `74b77404...`）。
+  - `Antigravity-Dream-Skin/assets/wallpapers/midnight-cafe/wallpaper.png`（暖雾深夜咖啡 · 暗棕琥珀，含提示词与 SHA-256 `5f1fa7a2...`）。
+- 上述原版图像与衍生暗夜主题壁纸延续上游非商用运行与展示边界，不单独授予 MIT、CC0 或商业再许可；原设及第三方权利归各权利人。
 
 ## 交互音效与底层音频
 

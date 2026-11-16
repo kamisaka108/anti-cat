@@ -1,0 +1,293 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { CharacterPack } = require("../src/domain/character-pack.cjs");
+const IdlePolicy = require("../src/renderer/idle-policy.js");
+const WorkActivity = require("../src/renderer/work-activity.js");
+const QuotaFreshness = require("../src/renderer/quota-freshness.js");
+const { TaskNoticePolicy } = require("../src/domain/task-notice-policy.cjs");
+const { TranscriptAdapter } = require("../src/adapters/transcript-adapter.cjs");
+const { SettingsManager } = require("../src/domain/settings.cjs");
+const { ScreenSense, sanitizeWindowTitle, classifyApp } = require("../src/adapters/screen-sense.cjs");
+const { AISentinel, buildCompactContext, isWithinQuietHours } = require("../src/domain/ai-sentinel.cjs");
+const { generatePetReply, parseMoodReply } = require("../src/adapters/ai-provider.cjs");
+const { AICompanion } = require("../src/domain/ai-companion.cjs");
+const { createOverlayServer, resolveSafeStaticPath } = require("../../tools/live-overlay-server.cjs");
+
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "star-p12-"));
+
+test("IdlePolicy enforces 30-45s normal intervals, cross-group fairness, seasonal rules, sleep exit and silence", () => {
+  assert.equal(IdlePolicy.nextIntervalDelay("normal", () => 0), 30000);
+  assert.equal(IdlePolicy.nextIntervalDelay("normal", () => 1), 45000);
+  assert.equal(IdlePolicy.nextIntervalDelay("invalid", () => 0.5), 37500);
+
+  const pack = new CharacterPack();
+  const payload = pack.toRendererPayload();
+  const winterNoon = new Date("2026-01-15T12:30:00");
+  const groups = IdlePolicy.buildIdleGroups(payload.actionsById, { now: winterNoon, quietMs: 0 });
+  const categories = groups.map((g) => g.category);
+  assert(!categories.includes("工作状态"));
+  assert(!categories.includes("余额"));
+  assert(!categories.includes("待机"));
+
+  const eatGroup = groups.find((g) => g.category === "吃喝");
+  assert(eatGroup.items.some((i) => i.id === "吃午餐"));
+  assert(!eatGroup.items.some((i) => i.id === "吃早餐"));
+
+  const lateNight = new Date("2026-07-15T02:00:00");
+  const nightGroups = IdlePolicy.buildIdleGroups(payload.actionsById, { now: lateNight, quietMs: 200000 });
+  const daily = nightGroups.find((g) => g.category === "日常起居");
+  assert(daily.items.some((i) => i.id === "哈欠连天"));
+  assert(!nightGroups.some((g) => g.category === "吃喝" && g.items.some((x) => x.id === "吃午餐")));
+
+  const pick = IdlePolicy.pickIdleRotation(payload.actionsById, { state: "idle", quietMs: 1000, now: winterNoon }, () => 0.2);
+  assert(pick);
+  assert.equal(pick.withAudio, false);
+  assert.equal(pick.loop, false);
+
+  const sleepPick = IdlePolicy.pickIdleRotation(payload.actionsById, { state: "idle", quietMs: 650000, now: winterNoon });
+  assert.equal(sleepPick.actionId, "原地小憩沉眠");
+  assert.equal(sleepPick.exitActionId, "打瞌睡被惊醒");
+  assert.equal(sleepPick.loop, true);
+  assert.equal(sleepPick.withAudio, false);
+
+  assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { state: "thinking" }), null);
+  assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { hidden: true }), null);
+  assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { reducedMotion: true }), null);
+});
+
+test("WorkActivity maps tool_calls to work animations and TranscriptAdapter extracts ephemeral context without storing raw text", () => {
+  assert.equal(WorkActivity.classifyWorkKind(["read_file"]), "read");
+  assert.equal(WorkActivity.classifyWorkKind(["edit_file"]), "edit");
+  assert.equal(WorkActivity.classifyWorkKind(["run_command"]), "command");
+  assert.equal(WorkActivity.classifyWorkKind(["search_web"]), "search");
+  assert.equal(WorkActivity.classifyWorkKind(["invoke_subagent"]), "delegate");
+  assert.equal(WorkActivity.classifyWorkKind([]), "think");
+  assert.equal(WorkActivity.isWaitingForUserTool(["ask_question"]), true);
+  assert.equal(WorkActivity.pickWorkAction(null, "read"), "工作状态-清点归档");
+  assert.notEqual(WorkActivity.pickWorkAction(null, "edit", "写代码", () => 0), "写代码");
+
+  const file = path.join(tmpDir(), "transcript_full.jsonl");
+  fs.writeFileSync(file, JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE" }) + "\n");
+  const adapter = new TranscriptAdapter({ filePath: file });
+  const activities = [];
+  const waitings = [];
+  const errors = [];
+  const dones = [];
+  adapter.on("toolActivity", (e) => activities.push(e));
+  adapter.on("turnWaiting", (e) => waitings.push(e));
+  adapter.on("taskErrorSignal", (e) => errors.push(e));
+  adapter.on("turnDone", (e) => dones.push(e));
+  adapter.scan();
+
+  fs.appendFileSync(
+    file,
+    JSON.stringify({ step_index: 2, type: "USER_INPUT", status: "DONE", content: "<USER_REQUEST>检查 C:\\secret\\file.txt 修复 bug</USER_REQUEST>" }) + "\n" +
+    JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 10, output_tokens: 5, content: "secret output", tool_calls: [{ name: "run_command" }, { name: "ask_question" }] }) + "\n" +
+    JSON.stringify({ step_index: 4, source: "MODEL", type: "GENERIC", status: "ERROR", error: "ENOENT no such file" }) + "\n"
+  );
+  adapter.scan();
+  adapter.stop();
+
+  assert.equal(dones.length, 2);
+  assert.equal(dones[0].historical, true);
+  assert.equal(dones[1].historical, false);
+  assert.equal(dones[1].content, undefined);
+  assert.equal(activities.at(-1).workKind, "command");
+  assert.equal(waitings.length, 1);
+  assert.equal(errors.length, 1);
+  const ctx = adapter.getContextSummary();
+  assert(ctx.userTopic.includes("[path]"));
+  assert(!ctx.userTopic.includes("secret"));
+  assert(ctx.lastError.includes("ENOENT"));
+});
+
+test("TaskNoticePolicy suppresses foreground noise, replays, duplicates and enforces 8s per-kind cooldown", () => {
+  const policy = new TaskNoticePolicy(1000, { cooldownMs: 8000, maxStaleMs: 60000 });
+  assert.equal(policy.accept({ id: "h1", kind: "complete", timestamp: 2000, now: 2000, historical: true, foregroundKind: "other" }), false);
+  assert.equal(policy.accept({ id: "old", kind: "complete", timestamp: 500, now: 2000, foregroundKind: "other" }), false);
+  assert.equal(policy.accept({ id: "fg", kind: "complete", timestamp: 2000, now: 2500, backgroundOnly: true, foregroundKind: "host" }), false);
+  assert.equal(policy.accept({ id: "fg", kind: "complete", timestamp: 2000, now: 2500, backgroundOnly: true, foregroundKind: "other" }), false);
+  assert.equal(policy.accept({ id: "bg1", kind: "complete", timestamp: 3000, now: 3500, backgroundOnly: true, foregroundKind: "other" }), true);
+  assert.equal(policy.accept({ id: "bg2", kind: "complete", timestamp: 5000, now: 5500, backgroundOnly: true, foregroundKind: "other" }), false);
+  assert.equal(policy.accept({ id: "err1", kind: "error", timestamp: 5000, now: 5500, backgroundOnly: true, foregroundKind: "other" }), true);
+  assert.equal(policy.accept({ id: "bg3", kind: "complete", timestamp: 12000, now: 12500, backgroundOnly: true, foregroundKind: "other" }), true);
+});
+
+test("QuotaFreshness resets expired cached/offline windows locally while preserving live host readings", () => {
+  const now = 1000000;
+  const expired = QuotaFreshness.resolveWindowDisplay({ value: 0, resetMs: now - 5000, cached: true, online: false, nowMs: now });
+  assert.equal(expired.value, 100);
+  assert.equal(expired.wasReset, true);
+  assert.equal(expired.resetLabel, "已重置");
+  assert.equal(expired.level, "normal");
+
+  const activeLive = QuotaFreshness.resolveWindowDisplay({ value: 0, resetMs: now - 5000, cached: false, online: true, nowMs: now });
+  assert.equal(activeLive.value, 0);
+  assert.equal(activeLive.wasReset, false);
+  assert.equal(activeLive.level, "critical");
+
+  const eff = QuotaFreshness.effectiveQuotaValues({
+    online: false,
+    cached: true,
+    fiveHour: 0,
+    weekly: 65,
+    resetAt: { fiveHour: now - 1000, weekly: now + 900000 },
+  }, false, now);
+  assert.deepEqual(eff, [100, 65]);
+  assert.equal(QuotaFreshness.formatAgeText(now - 12 * 60000, now), "12 分钟前的数据");
+});
+
+test("ScreenSense sanitizes sensitive paths, URLs, keys and parses native --foreground-meta", async () => {
+  assert.equal(sanitizeWindowTitle("C:\\Users\\alice\\key.txt - sk-1234567890abcdef - https://example.com/a?token=1"), "[path] - [secret] - [url]");
+  assert.equal(classifyApp("Antigravity"), "ide");
+  assert.equal(classifyApp("msedge"), "browser");
+  assert.equal(classifyApp("WindowsTerminal"), "terminal");
+
+  const mocked = new ScreenSense({
+    allowNonWindowsForTest: true,
+    execFn: async () => JSON.stringify({ app: "msedge", title: "Bilibili - AIzaSyDummySecretKey1234567890123" }),
+  });
+  const meta = await mocked.readActiveWindow();
+  assert.equal(meta.appKind, "browser");
+  assert(!meta.title.includes("AIza"));
+
+  const nativeSense = new ScreenSense();
+  const realMeta = await nativeSense.readActiveWindow();
+  assert.equal(typeof realMeta.app, "string");
+  assert.equal(typeof realMeta.title, "string");
+});
+
+test("AISentinel enforces budget persistence (counter only), quiet hours wraparound and cooldowns", () => {
+  let fakeNow = new Date("2026-11-16T23:30:00").getTime();
+  const budgetFile = path.join(tmpDir(), "ai-budget.json");
+  const sentinel = new AISentinel({ budgetPath: budgetFile, now: () => fakeNow });
+
+  assert.equal(isWithinQuietHours(23, 23, 7), true);
+  assert.equal(isWithinQuietHours(2, 23, 7), true);
+  assert.equal(isWithinQuietHours(10, 23, 7), false);
+
+  const settings = {
+    aiEnabled: true,
+    aiProactiveOn: true,
+    aiCooldownMinutes: 10,
+    aiDailyMaxCalls: 2,
+    aiQuietStartHour: 23,
+    aiQuietEndHour: 7,
+  };
+  assert.equal(sentinel.evaluateProactive({ settings, eventKind: "task-complete" }).reason, "quiet-hours");
+
+  fakeNow = new Date("2026-11-16T14:00:00").getTime();
+  assert.equal(sentinel.evaluateProactive({ settings, eventKind: "task-complete" }).trigger, true);
+  sentinel.recordCall();
+  sentinel.markProactiveEvent("task-complete");
+  assert.equal(sentinel.evaluateProactive({ settings, eventKind: "task-error" }).reason, "cooldown");
+
+  fakeNow += 11 * 60000;
+  assert.equal(sentinel.evaluateProactive({ settings, eventKind: "task-error" }).trigger, true);
+  sentinel.recordCall();
+  assert.equal(sentinel.evaluateProactive({ settings, eventKind: "quota-low" }).reason, "daily-budget-exhausted");
+  assert.equal(sentinel.canManualChat(settings).ok, false);
+
+  const savedBudget = JSON.parse(fs.readFileSync(budgetFile, "utf8"));
+  assert.deepEqual(Object.keys(savedBudget).sort(), ["callsUsed", "date"]);
+  assert.equal(savedBudget.callsUsed, 2);
+
+  fakeNow += 24 * 3600 * 1000;
+  assert.equal(sentinel.canManualChat(settings).ok, true);
+  const compact = buildCompactContext({
+    trigger: "task-error",
+    userQuestion: "看看什么错",
+    contextSummary: { userTopic: "修测试", recentTools: ["run_command"], lastError: "exit 1" },
+    screenMeta: { app: "Antigravity", appKind: "ide", title: "project" },
+    lowestQuota: 42,
+  });
+  assert(compact.includes("trigger") === false && compact.includes("最低额度=42%") && compact.includes("最近报错=exit 1"));
+});
+
+test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatible and one-shot screenshot cleanly", async () => {
+  assert.deepEqual(parseMoodReply("写完啦，快夸本喵！[mood:proud]"), { text: "写完啦，快夸本喵！", mood: "proud" });
+
+  let lastReq = null;
+  const mockFetch = async (url, init) => {
+    lastReq = { url, headers: init.headers, body: JSON.parse(init.body) };
+    if (url.includes("generativelanguage.googleapis.com")) {
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "收到截图啦喵 [mood:shy]" }] } }] }) };
+    }
+    if (url.includes("/api/chat")) {
+      return { ok: true, json: async () => ({ message: { content: "本机 Ollama 畅通~ [mood:proud]" } }) };
+    }
+    return { ok: false, status: 429, text: async () => "rate limited" };
+  };
+
+  const gemReply = await generatePetReply({
+    provider: "gemini-ai-studio",
+    apiKey: "AIzaFakeKeyForTest",
+    model: "gemini-2.5-flash",
+    userText: "hello",
+    imageBase64: "AQID",
+    fetchFn: mockFetch,
+  });
+  assert.equal(gemReply.mood, "shy");
+  assert.equal(lastReq.headers["x-goog-api-key"], "AIzaFakeKeyForTest");
+  assert.equal(lastReq.body.contents[0].parts[1].inlineData.data, "AQID");
+
+  const ollamaReply = await generatePetReply({
+    provider: "ollama",
+    model: "qwen2.5:7b",
+    userText: "hi",
+    fetchFn: mockFetch,
+  });
+  assert.equal(ollamaReply.text, "本机 Ollama 畅通~");
+  assert.equal(ollamaReply.mood, "proud");
+
+  await assert.rejects(
+    generatePetReply({ provider: "openai-compatible", endpoint: "http://localhost:9999/v1", userText: "x", fetchFn: mockFetch }),
+    /429/
+  );
+
+  const companion = new AICompanion({
+    sentinel: new AISentinel({ budgetPath: path.join(tmpDir(), "b.json") }),
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    captureScreenFn: async () => ({ base64: "AQID", mimeType: "image/jpeg" }),
+    generateFn: async (opts) => ({ text: "屏幕正常 " + opts.provider, mood: "idle" }),
+  });
+  const res = await companion.runQuery({
+    settings: { aiEnabled: true, aiProvider: "ollama", aiDailyMaxCalls: 10 },
+    trigger: "manual",
+    userQuestion: "帮看下屏幕",
+    withScreenshot: true,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.reply.withScreenshot, true);
+  assert.equal(res.stats.callsUsed, 1);
+
+  const sm = new SettingsManager(path.join(tmpDir(), "settings.json"));
+  assert.equal(sm.get("idleRotationOn"), true);
+  assert.equal(sm.get("idleFrequency"), "normal");
+  assert.equal(sm.get("taskNoticeOn"), true);
+  assert.equal(sm.get("aiEnabled"), false);
+});
+
+test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget assets safely on localhost", async () => {
+  const rootDir = path.resolve(__dirname, "../..");
+  assert.equal(resolveSafeStaticPath("/../etc/passwd", rootDir), null);
+  const server = createOverlayServer(rootDir);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const port = server.address().port;
+    const htmlRes = await fetch(`http://127.0.0.1:${port}/obs/overlay.html`);
+    assert.equal(htmlRes.status, 200);
+    assert((await htmlRes.text()).includes("obs-canvas"));
+
+    const scriptRes = await fetch(`http://127.0.0.1:${port}/Antigravity-Cat-Widget/src/renderer/sprite-player.js`);
+    assert.equal(scriptRes.status, 200);
+
+    const postRes = await fetch(`http://127.0.0.1:${port}/obs/overlay.html`, { method: "POST" });
+    assert.equal(postRes.status, 405);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

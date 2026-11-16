@@ -98,7 +98,7 @@ async function main(){
   await page.locator("#close").click();await page.waitForTimeout(210);assert.equal(await page.locator("#bubble").isVisible(),false);
   await page.locator("#toggle").click({force:true});await page.waitForTimeout(280);assert.equal(await page.locator("#bubble").isVisible(),true);
   const settingsEvent=widget.waitForEvent("window");await page.locator("#settings").click({force:true});const settings=await settingsEvent;
-  await settings.waitForFunction(()=>document.getElementById("soundSet").options.length===4);
+  await settings.waitForFunction(()=>document.getElementById("soundSet")?.options?.length===4);
   assert.equal(await page.locator("#title").textContent(),"喵言喵语");
   const firstQuip=await page.locator("#value").textContent();assert.equal(await page.locator("#quip").count(),0);await page.locator("#motion").hover({force:true});await page.mouse.down();await page.mouse.up();await page.waitForFunction(text=>document.getElementById("value").textContent!==text,firstQuip);assert.equal(await page.locator("#page").textContent(),"2 / 4");await page.waitForFunction(()=>["idle","offline"].includes(document.getElementById("mascot").dataset.state));
   await settings.locator("#preview-reaction").click();await page.waitForFunction(()=>!!document.getElementById("mascot").dataset.expression);
@@ -201,6 +201,15 @@ async function main(){
   await page.evaluate(()=>window.widgetApi.save({reducedMotion:true}));
   assert.equal(await page.locator("#motion").evaluate(e=>getComputedStyle(e).animationName),"none");
   await page.evaluate(()=>window.widgetApi.save({reducedMotion:false}));
+  await settings.locator("#aiEnabled").check();
+  await page.waitForFunction(async()=>(await window.widgetApi.get()).settings.aiEnabled===true);
+  if(!(await page.locator("#bubble").isVisible())){await page.locator("#toggle").click({force:true});await page.waitForTimeout(220);}
+  for(let i=0;i<5&&await page.locator("#title").textContent()!=="星语 · AI 伴侣";i++)await page.locator("#next").click();
+  await page.waitForFunction(()=>document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
+  assert.equal(await page.locator("#page").textContent(),"5 / 5");
+  await settings.locator("#aiEnabled").uncheck();
+  await page.waitForFunction(()=>document.getElementById("page").textContent.endsWith("/ 4")&&document.getElementById("ai-panel").hidden);
+  report.checks.push("ai-companion-bubble-page-unlocks-when-enabled-and-hides-cleanly");
   const quotaState=await page.evaluate(()=>window.widgetApi.get());
   if(quotaState.source.online){
    await page.evaluate(()=>window.widgetApi.save({manualQuota:true,manualPercent:10}));
@@ -240,6 +249,16 @@ async function main(){
   await skinPage.waitForFunction(()=>document.getElementById("saved").textContent.includes("已恢复"));
   await skinPage.waitForTimeout(300);
   assert.deepEqual((await skinPage.evaluate(()=>window.dreamApi.get())).settings,initialSkinSettings);
+  await skinPage.locator('[data-theme-preset="polar-terminal"]').click();
+  await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="polar-terminal");
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.wallpaperId,"polar-terminal");
+  await skinPage.locator('[data-theme-preset="midnight-cafe"]').click();
+  await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="midnight-cafe");
+  await skinPage.locator('[data-theme-preset="custom"]').click();
+  await skinPage.waitForFunction(async()=>(await window.dreamApi.get()).settings.themePreset==="custom");
+  await skinPage.locator("#scrim").fill("85");await skinPage.waitForTimeout(300);
+  assert.equal((await skinPage.evaluate(()=>window.dreamApi.get())).settings.scrim,85);
+  report.checks.push("dream-dual-branch-presets-diy-palette-and-scrim-85");
   await skinPage.locator('button[data-fit="cover"]').click();
   await skinPage.locator("#defaults").click();
   await skinPage.waitForFunction(()=>document.getElementById("saved").textContent.includes("已恢复默认"));
@@ -375,6 +394,14 @@ async function main(){
     assert.equal(await host.locator("[data-agy-wallpaper]").count(),0);
    }
    report.checks.push("wallpaper-contained-in-main-workspace-sidebar-texture-with-text-colors-preserved-1280-and-900");
+   await host.setContent('<html><head><style>body{margin:0}#root{display:flex;height:100vh;background:#18181b;color:#eee}.agy-sheet{flex:1;height:100%}</style></head><body><div id="root"><div class="agy-sheet">Dark theme host</div></div></body></html>');
+   for(const [presetId,wpId,expectedSurface] of [["polar-terminal","polar-terminal","rgb(22, 29, 41)"],["midnight-cafe","midnight-cafe","rgb(34, 25, 21)"]]){
+    const themePayload=new DreamSkinThemeLoader().payload({themePreset:presetId,wallpaperId:wpId,scrim:85,fit:"cover"});
+    await host.evaluate(installTheme,themePayload);
+    assert.equal(await host.evaluate(()=>getComputedStyle(document.body).backgroundColor),expectedSurface);
+    await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
+   }
+   report.checks.push("polar-terminal-and-midnight-cafe-dark-theme-palettes-apply-and-clean-up");
    await host.setContent('<html><head></head><body><main style="background:#123456">Unknown host layout</main></body></html>');
    const unknownBefore=await host.content();
    assert.deepEqual(await host.evaluate(installTheme,payload),{applied:false,reason:"unsupported-root"});

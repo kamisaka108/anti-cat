@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "midnight-cafe",
+  "name": "暖雾深夜咖啡 · 暗棕琥珀",
+  "kind": "image",
+  "file": "wallpaper.png",
+  "width": 1672,
+  "height": 941,
+  "sha256": "5f1fa7a278fe464b4d6efba133957a3365aa5f1b176c30fc8e72d181b43f1dfa",
+  "status": "generated-preset",
+  "defaultFit": "cover",
+  "defaultPosition": "center",
+  "background": "#1B1411",
+  "motion": false,
+  "generation": "built-in imagegen",
+  "hostVerified": false,
+  "ui": {
+    "welcomeSurfaceOpacity": 0.9,
+    "editorSurfaceOpacity": 0.97,
+    "terminalSurfaceOpacity": 1,
+    "scrim": 0.14
+  },
+  "provenance": {
+    "characterReference": "Antigravity-Dream-Skin/assets/wallpapers/gemini-character-sheet-v1/wallpaper.png",
+    "redistributionRights": "not independently established"
+  }
+}

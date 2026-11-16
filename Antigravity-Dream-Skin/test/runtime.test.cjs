@@ -122,3 +122,41 @@ test('wallpaperEnabled defaults to true, persists false, and skips image payload
  assert.equal(s.get('wallpaperEnabled'),true);
  assert(loader.payload(s.getAll()).image.startsWith('data:image/png;base64,'));
 });
+
+test('dual-branch presets polar-terminal and midnight-cafe validate hashes and DIY palette/upload works up to scrim 85',()=>{
+ const loader=new DreamSkinThemeLoader();
+ const presets=loader.listPresets();
+ assert.equal(presets.length,3);
+ for(const id of ['gemini-character-sheet-v1','polar-terminal','midnight-cafe']){
+  const v=loader.verifyIntegrity(id);
+  assert.equal(v.width,1672);
+  assert.equal(v.height,941);
+  assert.equal(v.verified,true);
+ }
+
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dream-diy-'));
+ const s=new DreamSkinSettings(path.join(dir,'settings.json'));
+ s.update({themePreset:'polar-terminal',wallpaperId:'polar-terminal',scrim:85});
+ assert.equal(s.get('scrim'),85);
+ const polarPayload=loader.payload(s.getAll());
+ assert.equal(polarPayload.scrim,0.85);
+ assert.equal(polarPayload.palette.dark.surface,'#161d29');
+ assert(polarPayload.image.startsWith('data:image/png;base64,'));
+
+ const samplePng=path.join(loader.packDirFor('midnight-cafe'),'wallpaper.png');
+ const imported=loader.importCustomWallpaper(samplePng,dir);
+ assert(fs.existsSync(imported.file));
+ assert.throws(()=>loader.importCustomWallpaper(path.join(dir,'settings.json'),dir),/仅支持/);
+
+ s.update({themePreset:'custom',wallpaperSource:'custom',customWallpaperPath:imported.file,customPrimaryColor:'#18222d',customAccentColor:'#ff9ec4'});
+ const customPayload=loader.payload(s.getAll());
+ assert.equal(customPayload.themePreset,'custom');
+ assert.equal(customPayload.palette.dark.surface,'#18222d');
+ assert.equal(customPayload.palette.dark.accent,'#ff9ec4');
+ assert(customPayload.image.startsWith('data:image/png;base64,'));
+
+ s.update({wallpaperEnabled:false});
+ const borderCustom=loader.payload(s.getAll());
+ assert.equal(borderCustom.image,null);
+ assert.equal(borderCustom.palette.dark.surface,'#18222d');
+});

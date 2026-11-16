@@ -1,9 +1,150 @@
-const path=require("node:path"),os=require("node:os"),{readJson,writeJson,finite,bool}=require("../../../shared/storage.cjs");
-const DEFAULT_SETTINGS={x:null,y:null,scale:220,alwaysOnTop:true,reducedMotion:false,sound:false,actionAudio:true,volume:.35,soundSet:"bubble-pop",bubbleOn:true,turnCostOn:true,turnCostDurationMs:5000,clickThrough:false,snap:true,hostWindowOnly:false,hostOffsetX:18,hostOffsetY:18,hostDock:"",easterEggs:true,characterPack:"gemini",currency:"CNY",bubblePage:"quota",showThirdPartyQuota:false,manualQuota:false,manualPercent:null,manualWeeklyPercent:null,manualArgonPercent:null};
-const ALLOWED_SCALES=[140,180,220,260,300],ALLOWED_SOUND_SETS=["original","wood-tap","bubble-pop","soft-spring"],ALLOWED_PACKS=["gemini"];
-class SettingsManager{
- constructor(file=path.join(os.homedir(),".antigravity-cat-widget/settings.json")){this.filePath=file;this.data=this.sanitize(readJson(file,DEFAULT_SETTINGS));}
- sanitize(input){const s={...DEFAULT_SETTINGS,...input};for(const k of ["alwaysOnTop","reducedMotion","sound","actionAudio","bubbleOn","turnCostOn","clickThrough","snap","hostWindowOnly","easterEggs","showThirdPartyQuota"])s[k]=bool(s[k],DEFAULT_SETTINGS[k]);for(const k of ["hostOffsetX","hostOffsetY"])s[k]=finite(s[k],18,0,100000);s.hostDock=["left","right",""].includes(s.hostDock)?s.hostDock:"";s.scale=finite(s.scale,220,140,360);s.volume=finite(s.volume,.35,0,1);for(const k of ["x","y"])s[k]=typeof s[k]==="number"&&Number.isFinite(s[k])?Math.round(s[k]):null;s.soundSet=ALLOWED_SOUND_SETS.includes(s.soundSet)?s.soundSet:"bubble-pop";s.characterPack=ALLOWED_PACKS.includes(s.characterPack)?s.characterPack:"gemini";s.turnCostDurationMs=finite(s.turnCostDurationMs,5000,0,60000);s.bubblePage=["quota","today","latest","talk"].includes(s.bubblePage)?s.bubblePage:"quota";s.manualWeeklyPercent=finite(s.manualWeeklyPercent,null,0,100);s.manualArgonPercent=finite(s.manualArgonPercent,null,0,100);s.manualQuota=bool(s.manualQuota,false);s.manualPercent=finite(s.manualPercent,null,0,100);return s;}
- save(){writeJson(this.filePath,this.data);return true;}update(partial){this.data=this.sanitize({...this.data,...partial});this.data.manualQuota=bool(this.data.manualQuota,false);this.data.manualPercent=finite(this.data.manualPercent,null,0,100);this.save();return this.getAll();}get(k){return this.data[k];}getAll(){return{...this.data};}
+const path = require("node:path");
+const os = require("node:os");
+const { readJson, writeJson, finite, bool } = require("../../../shared/storage.cjs");
+
+const DEFAULT_SETTINGS = {
+  x: null,
+  y: null,
+  scale: 220,
+  alwaysOnTop: true,
+  reducedMotion: false,
+  sound: false,
+  actionAudio: true,
+  volume: 0.35,
+  soundSet: "bubble-pop",
+  bubbleOn: true,
+  turnCostOn: true,
+  turnCostDurationMs: 5000,
+  clickThrough: false,
+  snap: true,
+  hostWindowOnly: false,
+  hostOffsetX: 18,
+  hostOffsetY: 18,
+  hostDock: "",
+  easterEggs: true,
+  idleRotationOn: true,
+  idleFrequency: "normal",
+  workRotationOn: true,
+  taskNoticeOn: true,
+  taskNoticeBackgroundOnly: true,
+  aiEnabled: false,
+  aiProvider: "gemini-ai-studio",
+  aiModel: "gemini-2.5-flash",
+  aiEndpoint: "",
+  aiApiKey: "",
+  aiProactiveOn: true,
+  aiScreenMetaOn: true,
+  aiCooldownMinutes: 8,
+  aiDailyMaxCalls: 40,
+  aiQuietStartHour: null,
+  aiQuietEndHour: null,
+  characterPack: "gemini",
+  currency: "CNY",
+  bubblePage: "quota",
+  showThirdPartyQuota: false,
+  manualQuota: false,
+  manualPercent: null,
+  manualWeeklyPercent: null,
+  manualArgonPercent: null,
+};
+
+const ALLOWED_SCALES = [140, 180, 220, 260, 300];
+const ALLOWED_SOUND_SETS = ["original", "wood-tap", "bubble-pop", "soft-spring"];
+const ALLOWED_PACKS = ["gemini"];
+const ALLOWED_FREQUENCIES = ["quiet", "normal", "lively"];
+const ALLOWED_AI_PROVIDERS = ["gemini-ai-studio", "ollama", "openai-compatible"];
+
+function clampStr(v, fallback = "", max = 256) {
+  return typeof v === "string" ? v.trim().slice(0, max) : fallback;
 }
-module.exports={SettingsManager,DEFAULT_SETTINGS,ALLOWED_SCALES,ALLOWED_SOUND_SETS};
+
+class SettingsManager {
+  constructor(file = path.join(os.homedir(), ".antigravity-cat-widget/settings.json")) {
+    this.filePath = file;
+    this.data = this.sanitize(readJson(file, DEFAULT_SETTINGS));
+  }
+
+  sanitize(input) {
+    const s = { ...DEFAULT_SETTINGS, ...input };
+    for (const k of [
+      "alwaysOnTop",
+      "reducedMotion",
+      "sound",
+      "actionAudio",
+      "bubbleOn",
+      "turnCostOn",
+      "clickThrough",
+      "snap",
+      "hostWindowOnly",
+      "easterEggs",
+      "idleRotationOn",
+      "workRotationOn",
+      "taskNoticeOn",
+      "taskNoticeBackgroundOnly",
+      "showThirdPartyQuota",
+      "aiEnabled",
+      "aiProactiveOn",
+      "aiScreenMetaOn",
+    ]) {
+      s[k] = bool(s[k], DEFAULT_SETTINGS[k]);
+    }
+    for (const k of ["hostOffsetX", "hostOffsetY"]) {
+      s[k] = finite(s[k], 18, 0, 100000);
+    }
+    s.hostDock = ["left", "right", ""].includes(s.hostDock) ? s.hostDock : "";
+    s.scale = finite(s.scale, 220, 140, 360);
+    s.volume = finite(s.volume, 0.35, 0, 1);
+    for (const k of ["x", "y"]) {
+      s[k] = typeof s[k] === "number" && Number.isFinite(s[k]) ? Math.round(s[k]) : null;
+    }
+    s.soundSet = ALLOWED_SOUND_SETS.includes(s.soundSet) ? s.soundSet : "bubble-pop";
+    s.characterPack = ALLOWED_PACKS.includes(s.characterPack) ? s.characterPack : "gemini";
+    s.idleFrequency = ALLOWED_FREQUENCIES.includes(s.idleFrequency) ? s.idleFrequency : "normal";
+    s.turnCostDurationMs = finite(s.turnCostDurationMs, 5000, 0, 60000);
+    s.bubblePage = ["quota", "today", "latest", "talk", "ai"].includes(s.bubblePage) ? s.bubblePage : "quota";
+    s.manualWeeklyPercent = finite(s.manualWeeklyPercent, null, 0, 100);
+    s.manualArgonPercent = finite(s.manualArgonPercent, null, 0, 100);
+    s.manualQuota = bool(s.manualQuota, false);
+    s.manualPercent = finite(s.manualPercent, null, 0, 100);
+
+    s.aiProvider = ALLOWED_AI_PROVIDERS.includes(s.aiProvider) ? s.aiProvider : "gemini-ai-studio";
+    s.aiModel = clampStr(s.aiModel, DEFAULT_SETTINGS.aiModel, 128) || DEFAULT_SETTINGS.aiModel;
+    s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);
+    s.aiApiKey = clampStr(s.aiApiKey, "", 256);
+    s.aiCooldownMinutes = finite(s.aiCooldownMinutes, 8, 1, 120);
+    s.aiDailyMaxCalls = finite(s.aiDailyMaxCalls, 40, 1, 500);
+    s.aiQuietStartHour = finite(s.aiQuietStartHour, null, 0, 23);
+    s.aiQuietEndHour = finite(s.aiQuietEndHour, null, 0, 23);
+    return s;
+  }
+
+  save() {
+    writeJson(this.filePath, this.data);
+    return true;
+  }
+
+  update(partial) {
+    this.data = this.sanitize({ ...this.data, ...partial });
+    this.data.manualQuota = bool(this.data.manualQuota, false);
+    this.data.manualPercent = finite(this.data.manualPercent, null, 0, 100);
+    this.save();
+    return this.getAll();
+  }
+
+  get(k) {
+    return this.data[k];
+  }
+
+  getAll() {
+    return { ...this.data };
+  }
+}
+
+module.exports = {
+  SettingsManager,
+  DEFAULT_SETTINGS,
+  ALLOWED_SCALES,
+  ALLOWED_SOUND_SETS,
+  ALLOWED_FREQUENCIES,
+  ALLOWED_AI_PROVIDERS,
+};
