@@ -427,6 +427,13 @@ async function main(){
     await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
    }
    report.checks.push("polar-terminal-and-midnight-cafe-dark-theme-palettes-apply-and-clean-up");
+   await host.setContent('<html><head><style>body{margin:0;color:#fff;color-scheme:dark}#root{display:flex;height:100vh;background:transparent}.agy-sheet{flex:1;height:100%;background:transparent}</style></head><body class="theme-standalone dark dark-theme theme-dark"><div id="root"><div class="agy-sheet">Transparent dark root like live Antigravity</div></div></body></html>');
+   const polarPayload=new DreamSkinThemeLoader().payload({themePreset:"polar-terminal",wallpaperId:"polar-terminal",scrim:25,fit:"cover"});
+   await host.evaluate(installTheme,polarPayload);
+   assert.equal(await host.evaluate(()=>getComputedStyle(document.body).backgroundColor),"rgb(22, 29, 41)");
+   assert.equal(await host.evaluate(()=>document.documentElement.style.getPropertyValue("--popover").trim()),"#1d2636");
+   await host.evaluate(()=>window.__agyDreamSkinV2.destroy());
+   report.checks.push("transparent-dark-root-detects-dark-theme-never-inverts-to-light-palette");
    await host.setContent('<html><head></head><body><main style="background:#123456">Unknown host layout</main></body></html>');
    const unknownBefore=await host.content();
    assert.deepEqual(await host.evaluate(installTheme,payload),{applied:false,reason:"unsupported-root"});

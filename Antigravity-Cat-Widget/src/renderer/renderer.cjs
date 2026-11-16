@@ -601,15 +601,15 @@
     const pointRight = snapshot?.dockSide === "right" || (snapshot?.dockSide !== "left" && snapshot?.facing !== "right");
     toast.dataset.point = pointRight ? "right" : "left";
 
-    const toastWidth = Math.min(244, Math.max(180, window.innerWidth - 16));
+    const toastWidth = Math.min(232, Math.max(180, window.innerWidth - 16));
     toast.style.width = toastWidth + "px";
     const idealViewportLeft = pointRight
-      ? rect.left + rect.width * 0.42 - toastWidth
-      : rect.left + rect.width * 0.58;
-    const clampedViewportLeft = Math.max(8, Math.min(window.innerWidth - toastWidth - 8, idealViewportLeft));
+      ? rect.left + rect.width * 0.24 - toastWidth
+      : rect.left + rect.width * 0.76;
+    const clampedViewportLeft = Math.max(6, Math.min(window.innerWidth - toastWidth - 6, idealViewportLeft));
     toast.style.left = Math.round(clampedViewportLeft - rect.left) + "px";
     toast.style.right = "auto";
-    toast.style.bottom = Math.max(68, Math.min(Math.round(spriteHeight * 0.44), spriteHeight - 44)) + "px";
+    toast.style.bottom = Math.max(82, Math.min(Math.round(spriteHeight * 0.5), spriteHeight - 36)) + "px";
   }
 
   function hideAiToast() {
@@ -624,7 +624,7 @@
     }, snapshot?.settings?.reducedMotion ? 0 : 180);
   }
 
-  function armAiToast(durationMs = aiToastLastState?.durationMs || 9500) {
+  function armAiToast(durationMs = aiToastLastState?.durationMs || 14000) {
     clearTimeout(aiToastTimer);
     if (durationMs > 0) {
       aiToastTimer = setTimeout(hideAiToast, durationMs);
@@ -637,7 +637,7 @@
     }
   }
 
-  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 9500 } = {}) {
+  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000 } = {}) {
     const toast = $("ai-toast");
     if (!toast || !text) return;
     clearTimeout(aiToastHideAnim);
@@ -975,15 +975,15 @@
   });
 
   api.onAiReply((reply) => {
-    if (!reply?.text || !snapshot?.settings.aiEnabled) return;
+    if (!reply?.text || (!snapshot?.settings.aiEnabled && !reply.sourceTitle)) return;
     applyMoodReaction(reply.mood, false);
     playAiReplyCue();
     showAiToast({
-      title: "✦ 星语 · 主动搭话",
+      title: reply.sourceTitle || "✦ 星语 · 主动搭话",
       text: reply.text,
       mood: reply.mood,
-      meta: "Sentinel 低耗触发",
-      durationMs: 9500,
+      meta: reply.sourceTitle ? snapshot?.settings?.aiModel || "AI 伴侣" : "Sentinel 低耗触发",
+      durationMs: 14000,
     });
   });
 

@@ -493,6 +493,9 @@ if (!app.requestSingleInstanceLock()) {
       lowestQuota: getLowestQuota(),
       withScreenshot: false,
     });
+    if (res?.ok && res.reply) {
+      send("widget:ai-reply", { ...res.reply, sourceTitle: "✦ 星语 · 连通测试" });
+    }
     publish();
     return res;
   });

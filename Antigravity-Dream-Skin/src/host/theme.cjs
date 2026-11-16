@@ -115,7 +115,7 @@ async function installTheme(config) {
     pointerEvents: "none",
     backgroundRepeat: "no-repeat",
     backgroundPosition: "center",
-    backgroundColor: "#f8f6ff",
+    backgroundColor: "transparent",
   });
 
   const style = document.createElement("style");
@@ -181,21 +181,57 @@ async function installTheme(config) {
   mark(root, "data-agy-dream-root");
   mark(root, "data-agy-dream-clear");
 
-  const nativeBackgrounds = new WeakMap([[root, getComputedStyle(root).backgroundColor]]);
+  function parseRgb(colorStr) {
+    if (!colorStr || colorStr === "transparent" || colorStr === "rgba(0, 0, 0, 0)") return null;
+    const nums = colorStr.match(/[\d.]+/g)?.map(Number);
+    if (!nums || nums.length < 3) return null;
+    if (nums.length >= 4 && nums[3] === 0) return null;
+    return nums.slice(0, 3);
+  }
+
+  const nativeBackgrounds = new WeakMap([
+    [root, getComputedStyle(root).backgroundColor],
+    [document.body, getComputedStyle(document.body).backgroundColor],
+    [document.documentElement, getComputedStyle(document.documentElement).backgroundColor],
+  ]);
   function surfaceBackground(el) {
     for (let node = el; node; node = node.parentElement) {
       const bg = nativeBackgrounds.get(node) || getComputedStyle(node).backgroundColor;
-      if (bg !== "transparent" && bg !== "rgba(0, 0, 0, 0)") return bg;
+      if (parseRgb(bg)) return bg;
     }
     return "#fff";
   }
 
-  const bodyColor = surfaceBackground(root);
-  const rgb = bodyColor.match(/[\d.]+/g)?.slice(0, 3).map(Number) || [255, 255, 255];
-  const dark = rgb.reduce((a, b) => a + b, 0) < 360;
+  function detectHostDark() {
+    const markers = `${document.documentElement.className} ${document.body.className} ${document.documentElement.dataset.theme || ""} ${document.body.dataset.theme || ""}`;
+    if (/\b(dark|dark-theme|theme-dark|vs-dark|hc-black)\b/i.test(markers)) return true;
+    if (/\b(light|light-theme|theme-light)\b/i.test(markers) && !/\bdark\b/i.test(markers)) return false;
 
-  let activePalette = DEFAULT_PALETTE.dark;
+    const cs = getComputedStyle(document.documentElement).colorScheme || getComputedStyle(document.body).colorScheme || "";
+    if (cs.includes("dark") && !cs.includes("light")) return true;
+
+    for (const node of [root, document.body, document.documentElement]) {
+      const bgRgb = parseRgb(nativeBackgrounds.get(node));
+      if (bgRgb) return bgRgb[0] + bgRgb[1] + bgRgb[2] < 360;
+    }
+
+    for (const node of [document.querySelector(".agy-sheet"), root, document.body]) {
+      if (!node) continue;
+      const fgRgb = parseRgb(getComputedStyle(node).color);
+      if (fgRgb) {
+        const sum = fgRgb[0] + fgRgb[1] + fgRgb[2];
+        if (sum > 420) return true;
+        if (sum < 240) return false;
+      }
+    }
+
+    return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+  }
+
+  let dark = detectHostDark();
+  let activePalette = dark ? DEFAULT_PALETTE.dark : DEFAULT_PALETTE.light;
   const applyPalette = (cfg) => {
+    dark = detectHostDark();
     const src = cfg?.palette || DEFAULT_PALETTE;
     const p = dark ? src.dark || DEFAULT_PALETTE.dark : src.light || DEFAULT_PALETTE.light;
     activePalette = p;
@@ -287,8 +323,22 @@ async function installTheme(config) {
     return { region, scope: pane || root, width: r.width, height: r.height };
   }
 
+  function applyLayerSurface() {
+    const showWallpaper = config.wallpaperEnabled !== false && Boolean(config.image || image.src);
+    if (showWallpaper) {
+      const imgUrl = config.image || image.src;
+      const sRgb = activePalette.scrimRgb || "20,15,35";
+      layer.style.backgroundImage = `linear-gradient(rgba(${sRgb},${config.scrim}),rgba(${sRgb},${config.scrim})),url("${imgUrl}")`;
+      layer.style.backgroundColor = config.fit === "adaptive" ? activePalette.adaptiveBg : "transparent";
+    }
+  }
+
   function scan() {
     if (!active) return;
+    if (detectHostDark() !== dark) {
+      applyPalette(config);
+      applyLayerSurface();
+    }
     for (let i = saved.length - 1; i >= 0; i--) {
       if (!saved[i][0].isConnected) {
         restore(saved[i]);
