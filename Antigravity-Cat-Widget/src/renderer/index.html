@@ -18,6 +18,11 @@
 <div id="value" class="agy-bubble__value" hidden></div><div id="detail" hidden></div><div class="agy-bubble__meta" id="meta">本机只读 · 不估算账户余额</div>
 <nav class="bubble-nav"><button id="prev" aria-label="上一页">‹</button><span id="page">1 / 4</span><button id="next" aria-label="下一页">›</button></nav></section>
 <div class="widget-tools interactive"><button id="toggle" aria-label="显示气泡">•••</button><button id="act" title="随机动作" aria-label="随机表演动作">✦</button><button id="settings" aria-label="打开设置">☰</button></div>
+<section class="agy-ai-toast interactive" id="ai-toast" role="status" aria-live="polite" hidden data-point="right">
+  <div class="agy-ai-toast__head"><span id="ai-toast-title">✦ 星语回复</span><div class="agy-ai-toast__head-right"><span class="agy-ai-toast__badge" id="ai-toast-mood" hidden></span><button id="ai-toast-close" type="button" aria-label="关闭回复提示">×</button></div></div>
+  <div class="agy-ai-toast__body" id="ai-toast-body"></div>
+  <div class="agy-ai-toast__foot"><span id="ai-toast-meta">AI 伴侣</span><button id="ai-toast-open" type="button">继续聊 ›</button></div>
+</section>
 <div class="agy-motion interactive" id="motion" tabindex="0" role="button" aria-label="猫娘，点击互动或拖动移动"><div class="agy-face">
 <canvas id="sprite-canvas" class="agy-canvas" width="640" height="360" aria-label="Gemini 猫娘动画"></canvas>
 </div></div></div></main><script src="personality.js"></script><script src="idle-policy.js"></script><script src="work-activity.js"></script><script src="quota-freshness.js"></script><script src="sprite-player.js"></script><script src="renderer.cjs"></script></body></html>

@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.3.0 · 侧边多格 AI 回复轻气泡、提示音与安装包同步 / 2026-11-16
+
+- **全新侧边圆角多格 AI 回复气泡（`#ai-toast`）**：AI 手动提问或哨兵主动搭话返回时，不再仅静默改写主气泡第 5 页或强占额度页，而是在猫娘侧肩平滑弹出独立的三段式圆角多格气泡（标题与情绪标签格 + 正文气泡格 + 模型来源与「继续聊 ›」入口格），自动依窗口边缘与停靠方位限位对齐，悬停暂停倒计时（默认 9.5 秒后自动收起），点击「继续聊 ›」一键跳转主气泡 AI 提问页。
+- **配套返回提示音效（`playAiReplyCue`）**：AI 返回（含常规回复、看屏分析、主动搭话）且开启音效时自动触发清脆提示音提示到账；出错时同步在侧边轻气泡给出明确原因提示。
+- **同步重打并校验 `1.3.0` 独立安装包**：构建并验证 Windows x64 `StarWidget-Setup-1.3.0-x64.exe` 与 `DreamSkin-Setup-1.3.0-x64.exe`。
+
 ## 1.2.3 · Gemini 4 Hydrogen 伴侣适配与输入栏按钮样式保护 / 2026-11-16
 
 - **适配 `gemini-4-hydrogen` / `gemini-4-argon` AI 伴侣调用**：[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs) 对 `gemini-4-*` 请求自动配置 `thinkingConfig.thinkingLevel = "LOW"`、`maxOutputTokens = 1024` 与更宽裕超时（`18s`），并过滤 `part.thought` 思考摘要以免挤占正文或误入气泡，同时保留主动搭话、标题感知与手动看屏 `📷` 等全部可用能力；[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs) 将默认 `aiModel` 切至 `gemini-4-hydrogen`，并在 [settings.html](Antigravity-Cat-Widget/src/renderer/settings.html) 新增模型快速预设列表。

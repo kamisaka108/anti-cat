@@ -54,6 +54,17 @@
   let clickStreakTimer = null;
   let aiAsking = false;
   let localPageSaves = 0;
+  let aiToastTimer = null;
+  let aiToastHideAnim = null;
+  let aiToastLastState = null;
+
+  const AI_MOOD_LABELS = {
+    proud: "得意",
+    thinking: "思索",
+    shy: "害羞",
+    worry: "关心",
+    idle: "陪伴",
+  };
 
   function markUserInteraction() {
     lastUserInteractionAt = Date.now();
@@ -579,6 +590,72 @@
     }
 
     if (selected !== "talk") $("value").classList.remove("agy-phrase");
+    if (!$("ai-toast").hidden) positionAiToast();
+  }
+
+  function positionAiToast() {
+    const toast = $("ai-toast");
+    if (!toast || toast.hidden) return;
+    const rect = mascot.getBoundingClientRect();
+    const spriteHeight = snapshot?.spriteSize?.spriteHeight || 202;
+    const pointRight = snapshot?.dockSide === "right" || (snapshot?.dockSide !== "left" && snapshot?.facing !== "right");
+    toast.dataset.point = pointRight ? "right" : "left";
+
+    const toastWidth = Math.min(244, Math.max(180, window.innerWidth - 16));
+    toast.style.width = toastWidth + "px";
+    const idealViewportLeft = pointRight
+      ? rect.left + rect.width * 0.42 - toastWidth
+      : rect.left + rect.width * 0.58;
+    const clampedViewportLeft = Math.max(8, Math.min(window.innerWidth - toastWidth - 8, idealViewportLeft));
+    toast.style.left = Math.round(clampedViewportLeft - rect.left) + "px";
+    toast.style.right = "auto";
+    toast.style.bottom = Math.max(68, Math.min(Math.round(spriteHeight * 0.44), spriteHeight - 44)) + "px";
+  }
+
+  function hideAiToast() {
+    const toast = $("ai-toast");
+    if (!toast) return;
+    clearTimeout(aiToastTimer);
+    aiToastTimer = null;
+    clearTimeout(aiToastHideAnim);
+    toast.dataset.open = "false";
+    aiToastHideAnim = setTimeout(() => {
+      if (toast.dataset.open !== "true") toast.hidden = true;
+    }, snapshot?.settings?.reducedMotion ? 0 : 180);
+  }
+
+  function armAiToast(durationMs = aiToastLastState?.durationMs || 9500) {
+    clearTimeout(aiToastTimer);
+    if (durationMs > 0) {
+      aiToastTimer = setTimeout(hideAiToast, durationMs);
+    }
+  }
+
+  function playAiReplyCue() {
+    if (snapshot?.settings?.sound && snapshot?.settings?.volume > 0) {
+      play("release");
+    }
+  }
+
+  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 9500 } = {}) {
+    const toast = $("ai-toast");
+    if (!toast || !text) return;
+    clearTimeout(aiToastHideAnim);
+    aiToastLastState = { durationMs };
+    $("ai-toast-title").textContent = title;
+    const badge = $("ai-toast-mood");
+    const moodText = AI_MOOD_LABELS[mood];
+    badge.textContent = moodText || "";
+    badge.hidden = !moodText;
+    $("ai-toast-body").textContent = text;
+    $("ai-toast-meta").textContent = meta || snapshot?.settings?.aiModel || "AI 伴侣";
+    toast.hidden = false;
+    positionAiToast();
+    void toast.offsetWidth;
+    requestAnimationFrame(() => {
+      toast.dataset.open = "true";
+    });
+    armAiToast(durationMs);
   }
 
   function message(title, body, detail = "", ms = 4500, meta = "") {
@@ -609,7 +686,22 @@
       });
       if (res?.ok && res.reply) {
         $("ai-input").value = "";
-        applyMoodReaction(res.reply.mood, true);
+        applyMoodReaction(res.reply.mood, false);
+        playAiReplyCue();
+        showAiToast({
+          title: withScreenshot ? "✦ 星语 · 看屏回复" : "✦ 星语 · AI 回复",
+          text: res.reply.text,
+          mood: res.reply.mood,
+          meta: snapshot?.settings?.aiModel || "AI 伴侣",
+        });
+      } else if (res?.error) {
+        showAiToast({
+          title: "✦ 星语 · 提示",
+          text: res.error,
+          mood: "worry",
+          meta: "请求未成功",
+          durationMs: 7000,
+        });
       }
     } finally {
       aiAsking = false;
@@ -617,6 +709,25 @@
       render();
     }
   }
+
+  $("ai-toast-close").onclick = hideAiToast;
+  $("ai-toast-open").onclick = () => {
+    markUserInteraction();
+    hideAiToast();
+    if (!activePages().includes("ai")) return;
+    clearTimeout(timeout);
+    temporary = null;
+    closed = false;
+    selected = "ai";
+    api.save({ bubblePage: "ai", bubbleOn: true });
+    armBubble();
+    render();
+    setTimeout(() => $("ai-input")?.focus(), 40);
+  };
+  $("ai-toast").addEventListener("pointerenter", () => clearTimeout(aiToastTimer));
+  $("ai-toast").addEventListener("pointerleave", () => {
+    if (!$("ai-toast").hidden && $("ai-toast").dataset.open === "true") armAiToast();
+  });
 
   $("ai-send").onclick = () => submitAI(false);
   $("ai-screen").onclick = () => submitAI(true);
@@ -866,7 +977,14 @@
   api.onAiReply((reply) => {
     if (!reply?.text || !snapshot?.settings.aiEnabled) return;
     applyMoodReaction(reply.mood, false);
-    message("星语 · 主动搭话", reply.text, "", 8500, "Sentinel 低耗触发");
+    playAiReplyCue();
+    showAiToast({
+      title: "✦ 星语 · 主动搭话",
+      text: reply.text,
+      mood: reply.mood,
+      meta: "Sentinel 低耗触发",
+      durationMs: 9500,
+    });
   });
 
   function reaction(manual = false, clicked = false) {

@@ -207,9 +207,20 @@ async function main(){
   for(let i=0;i<5&&await page.locator("#title").textContent()!=="星语 · AI 伴侣";i++)await page.locator("#next").click();
   await page.waitForFunction(()=>document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
   assert.equal(await page.locator("#page").textContent(),"5 / 5");
+  await page.locator("#close").click();await page.waitForTimeout(210);
+  await widget.evaluate(({BrowserWindow})=>{
+    const w=BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith("/index.html"));
+    w.webContents.send("widget:ai-reply",{text:"你好主人，侧边回复框已就绪！",mood:"proud"});
+  });
+  await page.waitForFunction(()=>!document.getElementById("ai-toast").hidden&&document.getElementById("ai-toast-body").textContent.includes("侧边回复框已就绪"));
+  const toastBounds=await page.locator("#ai-toast").boundingBox();
+  const winW=await page.evaluate(()=>innerWidth);
+  assert(toastBounds&&toastBounds.x>=4&&toastBounds.x+toastBounds.width<=winW-4,"Side AI toast must fit inside widget window");
+  await page.locator("#ai-toast-open").click();
+  await page.waitForFunction(()=>document.getElementById("ai-toast").hidden&&document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
   await settings.locator("#aiEnabled").uncheck();
   await page.waitForFunction(()=>document.getElementById("page").textContent.endsWith("/ 4")&&document.getElementById("ai-panel").hidden);
-  report.checks.push("ai-companion-bubble-page-unlocks-when-enabled-and-hides-cleanly");
+  report.checks.push("ai-companion-bubble-page-unlocks-when-enabled-and-hides-cleanly","ai-side-toast-popup-bounds-and-reopen-ai-page");
   const quotaState=await page.evaluate(()=>window.widgetApi.get());
   if(quotaState.source.online){
    await page.evaluate(()=>window.widgetApi.save({manualQuota:true,manualPercent:10}));
