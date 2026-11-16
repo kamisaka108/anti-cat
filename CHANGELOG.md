@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.2.3 · Gemini 4 Hydrogen 伴侣适配与输入栏按钮样式保护 / 2026-11-16
+
+- **适配 `gemini-4-hydrogen` / `gemini-4-argon` AI 伴侣调用**：[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs) 对 `gemini-4-*` 请求自动配置 `thinkingConfig.thinkingLevel = "LOW"`、`maxOutputTokens = 1024` 与更宽裕超时（`18s`），并过滤 `part.thought` 思考摘要以免挤占正文或误入气泡，同时保留主动搭话、标题感知与手动看屏 `📷` 等全部可用能力；[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs) 将默认 `aiModel` 切至 `gemini-4-hydrogen`，并在 [settings.html](Antigravity-Cat-Widget/src/renderer/settings.html) 新增模型快速预设列表。
+- **保护输入框动作按钮对比度**：[theme.cjs](Antigravity-Dream-Skin/src/host/theme.cjs) 将 `.surface-composer` / `form` 内的 `button`、`[role=button]` 与 `svg` 从全透明清底规则中排除，避免发送/语音/停止图标按钮丢失背景对比度。
+
 ## 1.2.2 · 壁纸人体重绘 · 四字主题命名与桌宠低额循环修复 / 2026-11-16
 
 - **重绘 `极夜蓝灰` 与 `暗棕琥珀` 猫娘壁纸**：以 `gemini-character-sheet-v1` 为严格外观参考重新生成并校验 `polar-terminal` 与 `midnight-cafe`（`1672×941` PNG + 新 SHA-256），修正深蓝灰异常三胸畸变与暗棕琥珀胸型平坦丢失细节的问题，还原与设定集一致的服饰镂空、对称胸型轮廓、异色瞳与暗色可读负空间。

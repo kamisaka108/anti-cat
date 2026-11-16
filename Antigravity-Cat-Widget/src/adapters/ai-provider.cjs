@@ -25,18 +25,24 @@ function classifyHttpError(status, provider, bodyText = "") {
   return `${provider} 请求失败 (${status})${detail ? ": " + detail : ""}`;
 }
 
+function isGemini4Model(model) {
+  return /^(?:models\/)?gemini-4(?:-|$)/i.test(String(model || "").trim());
+}
+
 async function callGeminiAIStudio({
   apiKey,
-  model = "gemini-2.5-flash",
+  model = "gemini-4-hydrogen",
   userText,
   history = [],
   imageBase64 = null,
   imageMimeType = "image/jpeg",
   fetchFn = globalThis.fetch,
-  timeoutMs = 12000,
+  timeoutMs,
 }) {
   if (!apiKey) throw new Error("请先在设置中填写 Google AI Studio API Key");
-  const cleanModel = encodeURIComponent(model || "gemini-2.5-flash");
+  const modelId = String(model || "gemini-4-hydrogen").trim().replace(/^models\//i, "") || "gemini-4-hydrogen";
+  const isG4 = isGemini4Model(modelId);
+  const cleanModel = encodeURIComponent(modelId);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`;
 
   const contents = [];
@@ -49,8 +55,17 @@ async function callGeminiAIStudio({
   }
   contents.push({ role: "user", parts: userParts });
 
+  const generationConfig = {
+    maxOutputTokens: isG4 ? 1024 : 512,
+    temperature: 0.75,
+  };
+  if (isG4) {
+    generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+  }
+
+  const effectiveTimeout = timeoutMs ?? (isG4 ? 18000 : 12000);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
   timer.unref?.();
   try {
     const res = await fetchFn(url, {
@@ -62,10 +77,7 @@ async function callGeminiAIStudio({
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: DEFAULT_SYSTEM_PROMPT }] },
         contents,
-        generationConfig: {
-          maxOutputTokens: 160,
-          temperature: 0.75,
-        },
+        generationConfig,
       }),
       signal: controller.signal,
     });
@@ -75,7 +87,8 @@ async function callGeminiAIStudio({
     }
     const json = await res.json();
     const parts = json?.candidates?.[0]?.content?.parts || [];
-    const raw = parts.map((p) => p.text || "").join("").trim();
+    const visibleParts = parts.filter((p) => p && !p.thought && typeof p.text === "string");
+    const raw = (visibleParts.length ? visibleParts : parts).map((p) => p.text || "").join("").trim();
     if (!raw) throw new Error("AI Studio 未返回有效回复文本");
     return parseMoodReply(raw);
   } catch (err) {
@@ -167,14 +180,22 @@ async function callOpenAICompatible({
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
 
+  const isG4 = isGemini4Model(model);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
   try {
+    const payload = {
+      model,
+      messages,
+      max_tokens: isG4 ? 1024 : 512,
+      temperature: 0.75,
+    };
+    if (isG4) payload.reasoning_effort = "low";
     const res = await fetchFn(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ model, messages, max_tokens: 160, temperature: 0.75 }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -202,6 +223,7 @@ async function generatePetReply(options = {}) {
 
 module.exports = {
   DEFAULT_SYSTEM_PROMPT,
+  isGemini4Model,
   parseMoodReply,
   generatePetReply,
   callGeminiAIStudio,

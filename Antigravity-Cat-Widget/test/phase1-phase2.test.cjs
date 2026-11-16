@@ -278,11 +278,44 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   assert.equal(res.reply.withScreenshot, true);
   assert.equal(res.stats.callsUsed, 1);
 
+  const gem4Req = [];
+  const g4Reply = await generatePetReply({
+    provider: "gemini-ai-studio",
+    apiKey: "AIzaFakeKeyForTest",
+    model: "models/gemini-4-hydrogen",
+    userText: "帮看看页面",
+    imageBase64: "AQID",
+    fetchFn: async (url, init) => {
+      gem4Req.push({ url, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: "internal reasoning...", thought: true },
+                  { text: "一切正常喵~ [mood:proud]" },
+                ],
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.equal(gem4Req[0].url.includes("/models/gemini-4-hydrogen:generateContent"), true);
+  assert.equal(gem4Req[0].body.generationConfig.thinkingConfig.thinkingLevel, "LOW");
+  assert.equal(gem4Req[0].body.generationConfig.maxOutputTokens, 1024);
+  assert.equal(g4Reply.text, "一切正常喵~");
+  assert.equal(g4Reply.mood, "proud");
+
   const sm = new SettingsManager(path.join(tmpDir(), "settings.json"));
   assert.equal(sm.get("idleRotationOn"), true);
   assert.equal(sm.get("idleFrequency"), "normal");
   assert.equal(sm.get("taskNoticeOn"), true);
   assert.equal(sm.get("aiEnabled"), false);
+  assert.equal(sm.get("aiModel"), "gemini-4-hydrogen");
 });
 
 test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget assets safely on localhost", async () => {

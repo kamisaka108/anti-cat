@@ -29,7 +29,7 @@ const DEFAULT_SETTINGS = {
   taskNoticeBackgroundOnly: true,
   aiEnabled: false,
   aiProvider: "gemini-ai-studio",
-  aiModel: "gemini-2.5-flash",
+  aiModel: "gemini-4-hydrogen",
   aiEndpoint: "",
   aiApiKey: "",
   aiProactiveOn: true,

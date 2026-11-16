@@ -4,7 +4,7 @@
 <section><h2>AI 屏幕感知伴侣（哨兵低耗模式）</h2>
 <label><span>启用 AI 对话气泡（开启后气泡新增第 5 页互动）</span><input id="aiEnabled" type="checkbox"></label>
 <label>模型后端<select id="aiProvider"><option value="gemini-ai-studio">Google AI Studio (Gemini API)</option><option value="ollama">本地 Ollama（零费用离线）</option><option value="openai-compatible">OpenAI 兼容接口</option></select></label>
-<label>模型名称<input id="aiModel" type="text" placeholder="gemini-2.5-flash"></label>
+<label>模型名称<input id="aiModel" type="text" list="ai-model-presets" placeholder="gemini-4-hydrogen"><datalist id="ai-model-presets"><option value="gemini-4-hydrogen">Gemini 4 Hydrogen (支持免费层 · 推荐)</option><option value="gemini-4-argon">Gemini 4 Argon (付费强推理)</option><option value="gemini-2.5-flash">Gemini 2.5 Flash (轻量快速)</option><option value="qwen2.5:7b">Ollama Qwen2.5 7B (本地离线)</option></datalist></label>
 <label>API Key（仅存本机设置，AI Studio / 兼容接口用）<input id="aiApiKey" type="password" placeholder="AIza..."></label>
 <label>接口地址（Ollama 或兼容端点可选）<input id="aiEndpoint" type="text" placeholder="http://127.0.0.1:11434"></label>
 <label><span>允许哨兵关键事件主动搭话（受冷却保护）</span><input id="aiProactiveOn" type="checkbox"></label>
@@ -12,7 +12,7 @@
 <label>主动搭话冷却 (分钟)<input id="aiCooldownMinutes" type="number" min="1" max="120" step="1"></label>
 <label>每日调用次数上限<input id="aiDailyMaxCalls" type="number" min="1" max="500" step="1"></label>
 <div class="actions"><button id="ai-test" type="button">测试 AI 连通性</button><span id="ai-status-text">未启用 · 0 API 消耗</span></div>
-<p class="hint">不劫持宿主额度。默认仅发送本地脱敏文本摘要；仅当你点击气泡📷图标时才会单次看屏截图。</p></section>
+<p class="hint">不劫持宿主额度。默认仅发送本地脱敏文本摘要，点📷单次看屏；选用 gemini-4-* 会自动设为 LOW 思考档并过滤思考摘要，完整保留主动搭话与看屏功能。</p></section>
 <section><h2>气泡与用量</h2><label><span>显示气泡</span><input id="bubbleOn" type="checkbox"></label><label><span>显示 Claude / GPT (3P) 周额度</span><input id="showThirdPartyQuota" type="checkbox"></label><label><span>新模型步骤的用量提示</span><input id="turnCostOn" type="checkbox"></label><label>提示停留<select id="turnCostDurationMs"><option value="3000">3 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option><option value="0">直到主动收起</option></select></label><p class="hint">Hydrogen 与 Argon 自动区分；只统计本机日志中的模型步骤，无价格来源显示 —。</p></section>
 <section><h2>猫娘彩蛋</h2><label><span>偶尔得意或委屈一下</span><input id="easterEggs" type="checkbox"></label><button id="preview-reaction">看看表情</button><p class="hint">仅空闲时低频出现，不打断思考与用量提示。喵言喵语在第二页，点击挂件切换下一句。</p></section><section><h2>原声音效</h2><label><span>启用音效</span><input id="sound" type="checkbox"></label><label><span>角色动作语音 (.m4a)</span><input id="actionAudio" type="checkbox"></label><label>音色<select id="soundSet"></select></label><label>音量<input id="volume" type="range" min="0" max="100"><output id="volume-value"></output></label><div class="actions"><button id="audition">试听一组</button><span id="audio-note">默认静音</span></div></section>
 <section><h2>手动额度记录</h2><label><span>显示手动记录</span><input id="manualQuota" type="checkbox"></label><label>Hydrogen 5 小时剩余 %<input id="manualPercent" type="number" min="0" max="100" step="1"></label><label>Hydrogen 1 周剩余 %<input id="manualWeeklyPercent" type="number" min="0" max="100" step="1"></label><label>Argon 1 周剩余 %<input id="manualArgonPercent" type="number" min="0" max="100" step="1"></label><p class="hint">可自行填写各模型池剩余比例，气泡明确标记“手动记录”。不会当作服务端读取结果。</p></section>
