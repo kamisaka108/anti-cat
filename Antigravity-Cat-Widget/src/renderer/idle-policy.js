@@ -148,7 +148,7 @@
     } = context;
 
     if (!enabled || reducedMotion || hidden || busy) return null;
-    if (!["idle", "offline"].includes(state)) return null;
+    if (!["idle", "offline", "warning"].includes(state)) return null;
 
     // Long quiet streak transitions gently into looping nap state if available.
     if (quietMs >= QUIET_SLEEP_MS && actionsById?.[SLEEP_ACTION_ID]) {

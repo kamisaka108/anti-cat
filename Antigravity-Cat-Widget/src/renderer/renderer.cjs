@@ -48,6 +48,7 @@
   let lastWorkKind = null;
   let workRotateTimer = null;
   let workPreloadTimer = null;
+  let lastWarningTierAction = null;
 
   let clickStreak = 0;
   let clickStreakTimer = null;
@@ -258,7 +259,7 @@
 
     if (prePick?.actionId) {
       idlePreloadTimer = setTimeout(() => {
-        if (!document.hidden && !activeOneShot && ["idle", "offline"].includes(snapshot?.state)) {
+        if (!document.hidden && !activeOneShot && ["idle", "offline", "warning"].includes(snapshot?.state)) {
           player.preload(prePick.actionId);
         }
       }, Math.max(0, delay - 2500));
@@ -313,6 +314,14 @@
     }
   }
 
+  function resolveWarningCueAction() {
+    if (!character || !snapshot || snapshot.state !== "warning") return null;
+    const q = snapshot.lowestQuota;
+    if (q === 0 && character.actionsById["余额-分文不剩"]) return "余额-分文不剩";
+    if (typeof q === "number" && q <= 10 && character.actionsById["余额-袋空如洗"]) return "余额-袋空如洗";
+    return character.actionsById["余额-数金皱眉"] ? "余额-数金皱眉" : null;
+  }
+
   function resolvePersistentActionId() {
     if (!character || !snapshot) return null;
     const state = snapshot.state;
@@ -329,12 +338,6 @@
       return "写代码";
     }
     if (state === "error") return "玩游戏气急败坏";
-    if (state === "warning") {
-      const q = snapshot.lowestQuota;
-      if (q === 0 && character.actionsById["余额-分文不剩"]) return "余额-分文不剩";
-      if (typeof q === "number" && q <= 10 && character.actionsById["余额-袋空如洗"]) return "余额-袋空如洗";
-      return character.actionsById["余额-数金皱眉"] ? "余额-数金皱眉" : character.idleAnimationId;
-    }
     return character.idleAnimationId;
   }
 
@@ -344,6 +347,10 @@
     const size = snapshot.spriteSize || { spriteWidth: 359, spriteHeight: 202 };
     player.setRenderSize(size.spriteWidth, size.spriteHeight);
     player.setReducedMotion(Boolean(s.reducedMotion));
+
+    if (snapshot.state !== "warning") {
+      lastWarningTierAction = null;
+    }
 
     if (snapshot.state !== "thinking") {
       lastWorkKind = null;
@@ -379,8 +386,16 @@
       if (["thinking", "error", "warning"].includes(snapshot.state) && maybePlayWakeTransition(false)) {
         return;
       }
-      if (["idle", "offline"].includes(snapshot.state) && Date.now() - lastUserInteractionAt >= IdlePolicy.QUIET_SLEEP_MS) {
+      if (["idle", "offline", "warning"].includes(snapshot.state) && Date.now() - lastUserInteractionAt >= IdlePolicy.QUIET_SLEEP_MS) {
         player.play(IdlePolicy.SLEEP_ACTION_ID, { loop: true });
+        return;
+      }
+    }
+
+    const warnCue = resolveWarningCueAction();
+    if (warnCue && warnCue !== lastWarningTierAction) {
+      lastWarningTierAction = warnCue;
+      if (!s.reducedMotion && triggerOneShot(warnCue, { priority: "warning", withAudio: false })) {
         return;
       }
     }

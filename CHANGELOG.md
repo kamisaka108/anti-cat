@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.2.2 · 壁纸人体重绘 · 四字主题命名与桌宠低额循环修复 / 2026-11-16
+
+- **重绘 `极夜蓝灰` 与 `暗棕琥珀` 猫娘壁纸**：以 `gemini-character-sheet-v1` 为严格外观参考重新生成并校验 `polar-terminal` 与 `midnight-cafe`（`1672×941` PNG + 新 SHA-256），修正深蓝灰异常三胸畸变与暗棕琥珀胸型平坦丢失细节的问题，还原与设定集一致的服饰镂空、对称胸型轮廓、异色瞳与暗色可读负空间。
+- **统一四字主题风格命名**：将 Dream Skin 主题风格按钮标题统一为 **暗夜星紫**、**极夜蓝灰**、**暗棕琥珀**（同步更新 `manifest.json`、`themes.cjs` 与文档）。
+- **修复桌宠反复弹出钱包跪地循环**：
+  - `getLowestQuota()` 仅依据 Gemini 核心额度（5h / Weekly / Argon）判定预警状态，`showThirdPartyQuota` 显示的 Claude/GPT 3P 为 `0%` 时不再触发低额报警态；
+  - `warning` 低额度状态下改为在进入预警或跌破更低档位时**静默播放一次**对应余额动作（`余额-分文不剩` / `余额-袋空如洗` / `余额-数金皱眉`），结束后回归平静呼吸待机并恢复正常静默待机动作轮播，不再每 10 秒死循环下跪。
+
 ## 1.2.1 · Dream Skin 分壁纸遮罩档案与主题边框调优 / 2026-11-16
 
 - **每张壁纸独立保存遮罩与构图设定**：`DreamSkinSettings` 新增 `wallpaperProfiles`，按壁纸键（`gemini-character-sheet-v1`、`polar-terminal`、`midnight-cafe` 与本地自定义 `custom`）分别持久化 `scrim`（遮罩暗度）、`opacity`、`fit`、`positionX`、`positionY`、`zoom`，切换壁纸/预设或重开后各自独立恢复，兼容迁移旧版扁平 `settings.json`。

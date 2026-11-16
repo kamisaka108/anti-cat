@@ -93,7 +93,7 @@ if (!app.requestSingleInstanceLock()) {
   function getLowestQuota() {
     const vals = settings.get("manualQuota")
       ? [settings.get("manualPercent"), settings.get("manualWeeklyPercent"), settings.get("manualArgonPercent")]
-      : effectiveQuotaValues(quotaAdapter.snapshot, Boolean(settings.get("showThirdPartyQuota")));
+      : effectiveQuotaValues(quotaAdapter.snapshot, false);
     const nums = vals.filter((v) => typeof v === "number" && Number.isFinite(v));
     return nums.length ? Math.min(...nums) : null;
   }

@@ -85,7 +85,7 @@ const BUILTIN_PRESETS = {
   },
   "polar-terminal": {
     id: "polar-terminal",
-    label: "极夜终端 · 深蓝灰",
+    label: "极夜蓝灰 · 终端",
     wallpaperId: "polar-terminal",
     defaultFit: "cover",
     dark: {
@@ -167,7 +167,7 @@ const BUILTIN_PRESETS = {
   },
   "midnight-cafe": {
     id: "midnight-cafe",
-    label: "暖雾深夜咖啡 · 暗棕琥珀",
+    label: "暗棕琥珀 · 咖啡",
     wallpaperId: "midnight-cafe",
     defaultFit: "cover",
     dark: {

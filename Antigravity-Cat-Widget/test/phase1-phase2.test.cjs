@@ -53,6 +53,9 @@ test("IdlePolicy enforces 30-45s normal intervals, cross-group fairness, seasona
   assert.equal(sleepPick.loop, true);
   assert.equal(sleepPick.withAudio, false);
 
+  const warnPick = IdlePolicy.pickIdleRotation(payload.actionsById, { state: "warning", quietMs: 1000, now: winterNoon }, () => 0.2);
+  assert(warnPick);
+  assert.equal(warnPick.withAudio, false);
   assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { state: "thinking" }), null);
   assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { hidden: true }), null);
   assert.equal(IdlePolicy.pickIdleRotation(payload.actionsById, { reducedMotion: true }), null);
@@ -138,6 +141,17 @@ test("QuotaFreshness resets expired cached/offline windows locally while preserv
   }, false, now);
   assert.deepEqual(eff, [100, 65]);
   assert.equal(QuotaFreshness.formatAgeText(now - 12 * 60000, now), "12 分钟前的数据");
+
+  const coreOnly = QuotaFreshness.effectiveQuotaValues({
+    online: true,
+    cached: false,
+    fiveHour: 92,
+    weekly: 74,
+    argonWeekly: 44,
+    thirdPartyWeekly: 0,
+    resetAt: { thirdPartyWeekly: now + 900000 },
+  }, false, now);
+  assert.deepEqual(coreOnly, [92, 74, 44]);
 });
 
 test("ScreenSense sanitizes sensitive paths, URLs, keys and parses native --foreground-meta", async () => {
