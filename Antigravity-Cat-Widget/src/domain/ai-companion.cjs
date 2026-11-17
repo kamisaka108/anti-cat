@@ -1,13 +1,18 @@
-const { AISentinel, buildCompactContext } = require("../domain/ai-sentinel.cjs");
-const { generatePetReply } = require("../adapters/ai-provider.cjs");
+const { AISentinel, buildCompactContext, normalizeModelId } = require("../domain/ai-sentinel.cjs");
+const { generatePetReply, AI_STUDIO_FALLBACK_ORDER } = require("../adapters/ai-provider.cjs");
 const { ScreenSense } = require("../adapters/screen-sense.cjs");
+
+function isRetryableModelFailure(error) {
+  const status = error?.status;
+  if ([404, 429, 502, 503, 504].includes(status)) return true;
+  return /\((?:404|429|502|503|504)/.test(String(error?.message || ""));
+}
 
 class AICompanion {
   constructor(options = {}) {
-    this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, now: options.now });
+    this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, cooldownPath: options.cooldownPath, now: options.now });
     this.screenSense = options.screenSense || new ScreenSense(options.screenSenseOptions);
     this.generateFn = options.generateFn || generatePetReply;
-    this.captureScreenFn = options.captureScreenFn || null;
     this.busy = false;
     this.history = []; // Ephemeral rolling conversation in memory only (max 4 pairs).
     this.lastReply = null;
@@ -35,18 +40,17 @@ class AICompanion {
     userQuestion = "",
     contextSummary = {},
     lowestQuota = null,
-    withScreenshot = false,
   } = {}) {
     if (this.busy) {
       return { ok: false, reason: "busy", error: "本喵正在思考上一条问题，等一下下~" };
     }
 
-    const gate =
-      trigger === "manual"
-        ? this.sentinel.canManualChat(settings)
-        : this.sentinel.evaluateProactive({ settings, eventKind: trigger, busy: this.busy });
+    const isManual = trigger === "manual";
+    const gate = isManual
+      ? this.sentinel.canManualChat(settings)
+      : this.sentinel.evaluateProactive({ settings, eventKind: trigger, busy: this.busy });
 
-    if (trigger === "manual" && !gate.ok) {
+    if (isManual && !gate.ok) {
       const msg =
         gate.reason === "disabled"
           ? "AI 伴侣尚未启用，请在设置页开启并配置模型"
@@ -54,20 +58,14 @@ class AICompanion {
       this.lastError = msg;
       return { ok: false, reason: gate.reason, error: msg };
     }
-    if (trigger !== "manual" && !gate.trigger) {
+    if (!isManual && !gate.trigger) {
       return { ok: false, skipped: true, reason: gate.reason };
     }
 
     this.busy = true;
-    const isManual = trigger === "manual";
     if (isManual) this.lastError = null;
     try {
       const screenMeta = settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
-      let imagePayload = null;
-      if (withScreenshot && isManual && typeof this.captureScreenFn === "function") {
-        imagePayload = await this.captureScreenFn().catch(() => null);
-      }
-
       const compactPrompt = buildCompactContext({
         trigger,
         userQuestion,
@@ -79,17 +77,53 @@ class AICompanion {
       this.sentinel.recordCall();
       if (!isManual) this.sentinel.markProactiveEvent(trigger);
 
-      const reply = await this.generateFn({
-        provider: settings.aiProvider,
-        model: settings.aiModel,
-        endpoint: settings.aiEndpoint,
-        apiKey: settings.aiApiKey,
-        userText: compactPrompt,
-        history: this.history,
-        imageBase64: imagePayload?.base64 || null,
-        imageMimeType: imagePayload?.mimeType || "image/jpeg",
-        maxRetries: isManual ? 1 : 0,
-      });
+      const provider = settings.aiProvider || "gemini-ai-studio";
+      const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
+      const useFallback = provider === "gemini-ai-studio" && settings.aiAutoFallback !== false;
+      const candidates = useFallback
+        ? this.sentinel.pickFallbackCandidates(primaryModel, true, AI_STUDIO_FALLBACK_ORDER).slice(0, 4)
+        : [primaryModel];
+
+      let reply = null;
+      let usedModel = primaryModel;
+      let lastFailure = null;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const candidateModel = candidates[i];
+        const hasNext = i + 1 < candidates.length;
+        try {
+          reply = await this.generateFn({
+            provider,
+            model: candidateModel,
+            customPersona: settings.aiPersonaPrompt || "",
+            endpoint: settings.aiEndpoint,
+            apiKey: settings.aiApiKey,
+            userText: compactPrompt,
+            history: this.history,
+            // Only do single-attempt upstream call when switching candidates so replies stay snappy.
+            maxRetries: hasNext ? 0 : isManual ? 1 : 0,
+          });
+          usedModel = normalizeModelId(reply?.model || candidateModel) || candidateModel;
+          break;
+        } catch (err) {
+          lastFailure = err;
+          if (err?.status === 429 || /\(429/.test(String(err?.message || ""))) {
+            this.sentinel.markModelUnavailable(candidateModel, err.retryAfterMs || 30 * 60000);
+          } else if (err?.status === 502 || err?.status === 503 || err?.status === 504 || /\((?:502|503|504)/.test(String(err?.message || ""))) {
+            this.sentinel.markModelUnavailable(candidateModel, 3 * 60000);
+          } else if (err?.status === 404 || /\(404/.test(String(err?.message || ""))) {
+            this.sentinel.markModelUnavailable(candidateModel, 6 * 3600000);
+          } else if (err?.isTimeout) {
+            this.sentinel.markModelUnavailable(candidateModel, 2 * 60000);
+            break;
+          }
+          if (!useFallback || !hasNext || !isRetryableModelFailure(err)) {
+            throw err;
+          }
+        }
+      }
+
+      if (!reply) throw lastFailure || new Error("请求未成功");
 
       if (userQuestion) this.pushHistory("user", userQuestion);
       this.pushHistory("assistant", reply.text);
@@ -97,8 +131,9 @@ class AICompanion {
       this.lastReply = {
         text: reply.text,
         mood: reply.mood,
+        model: usedModel,
+        fallbackFrom: usedModel !== primaryModel ? primaryModel : null,
         trigger,
-        withScreenshot: Boolean(imagePayload?.base64),
         at: Date.now(),
       };
       return { ok: true, reply: this.lastReply, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
@@ -107,7 +142,6 @@ class AICompanion {
       if (error.status === 429 || /\(429/.test(message)) {
         this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
       }
-      // Keep background proactive failures silent so they never hijack the manual chat bubble.
       if (isManual) this.lastError = message;
       return { ok: false, error: message, silent: !isManual, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
     } finally {

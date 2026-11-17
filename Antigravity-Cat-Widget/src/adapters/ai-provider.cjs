@@ -1,19 +1,40 @@
-const DEFAULT_SYSTEM_PROMPT = [
-  "你是“星语”（Gemini 星空猫娘桌面伴侣），性格聪明傲娇、元气护短。",
-  "请根据本机压缩后的工作上下文或用户提问，用简短自然的 1~2 句中文回应（不超过 65 个字）。",
-  "如需联动表情动作，请在末尾追加一个标签：[mood:proud]、[mood:thinking]、[mood:shy]、[mood:worry] 或 [mood:idle]。",
-].join("\n");
+const DEFAULT_PERSONA = "你是“星语”（Gemini 星空猫娘桌面伴侣），性格聪明傲娇、元气护短。";
+
+const AI_STUDIO_FALLBACK_ORDER = [
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+];
+
+function buildSystemPrompt(customPersona = "") {
+  const cleanedPersona = typeof customPersona === "string" ? customPersona.trim().slice(0, 320) : "";
+  const personaLine = cleanedPersona
+    ? `你是“星语”（桌面星空猫娘伴侣），请严格按以下人设与说话口吻回应：${cleanedPersona}`
+    : DEFAULT_PERSONA;
+  return [
+    personaLine,
+    "请根据本机压缩后的工作上下文、前台窗口标题或用户提问，用简短自然、富有情绪价值的 1~2 句中文回应（不超过 65 个字）。",
+    "如需联动表情动作，请在末尾追加一个标签：[mood:proud]、[mood:thinking]、[mood:shy]、[mood:worry] 或 [mood:idle]。",
+  ].join("\n");
+}
+
+const DEFAULT_SYSTEM_PROMPT = buildSystemPrompt("");
 
 const ALLOWED_MOODS = new Set(["proud", "thinking", "shy", "worry", "idle"]);
 
 function parseMoodReply(rawText) {
   const text = String(rawText || "").trim();
   let mood = "idle";
-  const cleaned = text.replace(/\[mood:([a-z]+)\]/gi, (_m, tag) => {
-    const low = String(tag || "").toLowerCase();
-    if (ALLOWED_MOODS.has(low)) mood = low;
-    return "";
-  }).replace(/\s+/g, " ").trim();
+  const cleaned = text
+    .replace(/\[mood:([a-z]+)\]/gi, (_m, tag) => {
+      const low = String(tag || "").toLowerCase();
+      if (ALLOWED_MOODS.has(low)) mood = low;
+      return "";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
   return { text: cleaned || "喵？刚才信号飘走啦，再叫我一次试试~", mood };
 }
 
@@ -86,10 +107,9 @@ function isGemini4Model(model) {
 async function callGeminiAIStudio({
   apiKey,
   model = "gemini-4-hydrogen",
+  customPersona = "",
   userText,
   history = [],
-  imageBase64 = null,
-  imageMimeType = "image/jpeg",
   fetchFn = resolveDefaultFetch(),
   timeoutMs,
   maxRetries = 1,
@@ -97,31 +117,25 @@ async function callGeminiAIStudio({
   if (!apiKey) throw new Error("请先在设置中填写 Google AI Studio API Key");
   const modelId = String(model || "gemini-4-hydrogen").trim().replace(/^models\//i, "") || "gemini-4-hydrogen";
   const isG4 = isGemini4Model(modelId);
-  const cleanModel = encodeURIComponent(modelId);
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
 
   const contents = [];
   for (const turn of history.slice(-4)) {
     contents.push({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text: turn.text }] });
   }
-  const userParts = [{ text: userText }];
-  if (imageBase64) {
-    userParts.push({ inlineData: { mimeType: imageMimeType || "image/jpeg", data: imageBase64 } });
-  }
-  contents.push({ role: "user", parts: userParts });
+  contents.push({ role: "user", parts: [{ text: userText }] });
 
   const generationConfig = {
     maxOutputTokens: isG4 ? 1024 : 512,
-    temperature: 0.75,
+    temperature: 0.78,
   };
   if (isG4) {
     generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
   }
 
-  const defaultTimeout = isG4 ? (imageBase64 ? 60000 : 45000) : (imageBase64 ? 45000 : 30000);
-  const effectiveTimeout = timeoutMs ?? defaultTimeout;
+  const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 25000);
   const payloadStr = JSON.stringify({
-    systemInstruction: { parts: [{ text: DEFAULT_SYSTEM_PROMPT }] },
+    systemInstruction: { parts: [{ text: buildSystemPrompt(customPersona) }] },
     contents,
     generationConfig,
   });
@@ -154,9 +168,13 @@ async function callGeminiAIStudio({
       const visibleParts = parts.filter((p) => p && !p.thought && typeof p.text === "string");
       const raw = (visibleParts.length ? visibleParts : parts).map((p) => p.text || "").join("").trim();
       if (!raw) throw new Error("AI Studio 未返回有效回复文本");
-      return parseMoodReply(raw);
+      return { ...parseMoodReply(raw), model: modelId };
     } catch (err) {
-      if (err.name === "AbortError") throw new Error("AI Studio 请求超时，已切回静默等待");
+      if (err.name === "AbortError") {
+        const timeoutErr = new Error("AI Studio 请求超时，已切回静默等待");
+        timeoutErr.isTimeout = true;
+        throw timeoutErr;
+      }
       throw err;
     } finally {
       clearTimeout(timer);
@@ -167,21 +185,19 @@ async function callGeminiAIStudio({
 async function callOllama({
   endpoint = "http://127.0.0.1:11434",
   model = "qwen2.5:7b",
+  customPersona = "",
   userText,
   history = [],
-  imageBase64 = null,
   fetchFn = globalThis.fetch,
   timeoutMs = 15000,
 }) {
   const base = (endpoint || "http://127.0.0.1:11434").replace(/\/+$/, "");
   const url = base.endsWith("/api/chat") ? base : `${base}/api/chat`;
-  const messages = [{ role: "system", content: DEFAULT_SYSTEM_PROMPT }];
+  const messages = [{ role: "system", content: buildSystemPrompt(customPersona) }];
   for (const turn of history.slice(-4)) {
     messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
   }
-  const lastMsg = { role: "user", content: userText };
-  if (imageBase64) lastMsg.images = [imageBase64];
-  messages.push(lastMsg);
+  messages.push({ role: "user", content: userText });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -195,12 +211,12 @@ async function callOllama({
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(classifyHttpError(res.status, "Ollama", errBody));
+      throw createHttpError(res.status, "Ollama", errBody, res.headers);
     }
     const json = await res.json();
     const raw = json?.message?.content || json?.response || "";
     if (!raw.trim()) throw new Error("本地 Ollama 未返回文本");
-    return parseMoodReply(raw);
+    return { ...parseMoodReply(raw), model: model || "qwen2.5:7b" };
   } catch (err) {
     if (err.name === "AbortError") throw new Error("本地 Ollama 响应超时");
     if (String(err.message).includes("fetch failed") || err.code === "ECONNREFUSED") {
@@ -216,31 +232,20 @@ async function callOpenAICompatible({
   endpoint,
   apiKey,
   model = "gpt-4o-mini",
+  customPersona = "",
   userText,
   history = [],
-  imageBase64 = null,
-  imageMimeType = "image/jpeg",
   fetchFn = resolveDefaultFetch(),
   timeoutMs = 30000,
 }) {
   if (!endpoint) throw new Error("请填写兼容接口地址 (Base URL)");
   const trimmed = endpoint.replace(/\/+$/, "");
   const url = trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`;
-  const messages = [{ role: "system", content: DEFAULT_SYSTEM_PROMPT }];
+  const messages = [{ role: "system", content: buildSystemPrompt(customPersona) }];
   for (const turn of history.slice(-4)) {
     messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
   }
-  if (imageBase64) {
-    messages.push({
-      role: "user",
-      content: [
-        { type: "text", text: userText },
-        { type: "image_url", image_url: { url: `data:${imageMimeType || "image/jpeg"};base64,${imageBase64}` } },
-      ],
-    });
-  } else {
-    messages.push({ role: "user", content: userText });
-  }
+  messages.push({ role: "user", content: userText });
 
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
@@ -254,7 +259,7 @@ async function callOpenAICompatible({
       model,
       messages,
       max_tokens: isG4 ? 1024 : 512,
-      temperature: 0.75,
+      temperature: 0.78,
     };
     if (isG4) payload.reasoning_effort = "low";
     const res = await fetchFn(url, {
@@ -270,7 +275,7 @@ async function callOpenAICompatible({
     const json = await res.json();
     const raw = json?.choices?.[0]?.message?.content || "";
     if (!String(raw).trim()) throw new Error("模型未返回文本内容");
-    return parseMoodReply(raw);
+    return { ...parseMoodReply(raw), model };
   } catch (err) {
     if (err.name === "AbortError") throw new Error("模型接口响应超时");
     throw err;
@@ -288,6 +293,8 @@ async function generatePetReply(options = {}) {
 
 module.exports = {
   DEFAULT_SYSTEM_PROMPT,
+  AI_STUDIO_FALLBACK_ORDER,
+  buildSystemPrompt,
   isGemini4Model,
   parseMoodReply,
   generatePetReply,

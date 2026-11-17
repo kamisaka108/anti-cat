@@ -25,6 +25,8 @@
     "aiModel",
     "aiApiKey",
     "aiEndpoint",
+    "aiAutoFallback",
+    "aiPersonaPrompt",
     "aiProactiveOn",
     "aiScreenMetaOn",
     "aiCooldownMinutes",
@@ -133,7 +135,8 @@
     try {
       const res = await api.aiTest();
       if (res?.ok && res.reply) {
-        $("ai-status-text").textContent = "连通成功：" + res.reply.text;
+        const tag = res.reply.fallbackFrom ? ` (${res.reply.model} · 已顺延)` : "";
+        $("ai-status-text").textContent = "连通成功" + tag + "：" + res.reply.text;
       } else {
         $("ai-status-text").textContent = "测试未通过：" + (res?.error || "未知错误");
       }

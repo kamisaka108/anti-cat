@@ -221,14 +221,14 @@ test("AISentinel enforces budget persistence (counter only), quiet hours wraparo
   assert(compact.includes("trigger") === false && compact.includes("最低额度=42%") && compact.includes("最近报错=exit 1"));
 });
 
-test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatible and one-shot screenshot cleanly", async () => {
+test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatible and custom persona cleanly", async () => {
   assert.deepEqual(parseMoodReply("写完啦，快夸本喵！[mood:proud]"), { text: "写完啦，快夸本喵！", mood: "proud" });
 
   let lastReq = null;
   const mockFetch = async (url, init) => {
     lastReq = { url, headers: init.headers, body: JSON.parse(init.body) };
     if (url.includes("generativelanguage.googleapis.com")) {
-      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "收到截图啦喵 [mood:shy]" }] } }] }) };
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "收到喵~ 今天也很努力哦 [mood:shy]" }] } }] }) };
     }
     if (url.includes("/api/chat")) {
       return { ok: true, json: async () => ({ message: { content: "本机 Ollama 畅通~ [mood:proud]" } }) };
@@ -239,14 +239,15 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   const gemReply = await generatePetReply({
     provider: "gemini-ai-studio",
     apiKey: "AIzaFakeKeyForTest",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
+    customPersona: "傲娇毒舌但超宠主人，喜欢自称本小姐",
     userText: "hello",
-    imageBase64: "AQID",
     fetchFn: mockFetch,
   });
   assert.equal(gemReply.mood, "shy");
   assert.equal(lastReq.headers["x-goog-api-key"], "AIzaFakeKeyForTest");
-  assert.equal(lastReq.body.contents[0].parts[1].inlineData.data, "AQID");
+  assert(lastReq.body.systemInstruction.parts[0].text.includes("自称本小姐"));
+  assert(lastReq.body.systemInstruction.parts[0].text.includes("不超过 65 个字"));
 
   const ollamaReply = await generatePetReply({
     provider: "ollama",
@@ -264,18 +265,16 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
 
   const companion = new AICompanion({
     sentinel: new AISentinel({ budgetPath: path.join(tmpDir(), "b.json") }),
-    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
-    captureScreenFn: async () => ({ base64: "AQID", mimeType: "image/jpeg" }),
-    generateFn: async (opts) => ({ text: "屏幕正常 " + opts.provider, mood: "idle" }),
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Code","title":"README.md - Visual Studio Code"}' }),
+    generateFn: async (opts) => ({ text: "切去 VSCode 写文档啦？" + opts.provider, mood: "idle", model: opts.model }),
   });
   const res = await companion.runQuery({
-    settings: { aiEnabled: true, aiProvider: "ollama", aiDailyMaxCalls: 10 },
+    settings: { aiEnabled: true, aiProvider: "ollama", aiModel: "qwen2.5:7b", aiDailyMaxCalls: 10 },
     trigger: "manual",
-    userQuestion: "帮看下屏幕",
-    withScreenshot: true,
+    userQuestion: "在干嘛",
   });
   assert.equal(res.ok, true);
-  assert.equal(res.reply.withScreenshot, true);
+  assert.equal(res.reply.model, "qwen2.5:7b");
   assert.equal(res.stats.callsUsed, 1);
 
   const gem4Req = [];
@@ -283,8 +282,7 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
     provider: "gemini-ai-studio",
     apiKey: "AIzaFakeKeyForTest",
     model: "models/gemini-4-hydrogen",
-    userText: "帮看看页面",
-    imageBase64: "AQID",
+    userText: "聊两句",
     fetchFn: async (url, init) => {
       gem4Req.push({ url, body: JSON.parse(init.body) });
       return {
@@ -332,6 +330,11 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   assert.equal(sm.get("taskNoticeOn"), true);
   assert.equal(sm.get("aiEnabled"), false);
   assert.equal(sm.get("aiModel"), "gemini-4-hydrogen");
+  assert.equal(sm.get("aiAutoFallback"), true);
+  assert.equal(sm.get("aiPersonaPrompt"), "");
+  const updated = sm.update({ aiAutoFallback: false, aiPersonaPrompt: "  喜欢半夜督促主人喝水的猫娘  " });
+  assert.equal(updated.aiAutoFallback, false);
+  assert.equal(updated.aiPersonaPrompt, "喜欢半夜督促主人喝水的猫娘");
 });
 
 test("Silent proactive failures do not pollute lastError and 429 cooldown/backoff persists across restarts", async () => {
@@ -367,7 +370,7 @@ test("Silent proactive failures do not pollute lastError and 429 cooldown/backof
     },
   });
 
-  const cfg = { aiEnabled: true, aiProvider: "gemini-ai-studio", aiModel: "gemini-4-hydrogen", aiApiKey: "AIzaFakeKeyForTest", aiProactiveOn: true, aiCooldownMinutes: 8, aiDailyMaxCalls: 40 };
+  const cfg = { aiEnabled: true, aiProvider: "gemini-ai-studio", aiModel: "gemini-4-hydrogen", aiApiKey: "AIzaFakeKeyForTest", aiAutoFallback: false, aiProactiveOn: true, aiCooldownMinutes: 8, aiDailyMaxCalls: 40 };
   const proactiveFail = await companion.runQuery({ settings: cfg, trigger: "task-complete" });
   assert.equal(proactiveFail.ok, false);
   assert.equal(proactiveFail.silent, true);
@@ -386,6 +389,63 @@ test("Silent proactive failures do not pollute lastError and 429 cooldown/backof
   assert.equal(manualFail.ok, false);
   assert.equal(receivedOpts[1].maxRetries, 1);
   assert.equal(companion.getState(cfg).lastError, manualFail.error);
+});
+
+test("AIProvider fallback chain seamlessly switches from 429/503 models to healthy Flash models and persists model cooldown", async () => {
+  let fakeNow = new Date("2026-11-17T14:00:00").getTime();
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, "ai-budget.json");
+  const cooldownPath = path.join(dir, "ai-sentinel-state.json");
+  const attemptedModels = [];
+
+  const companionA = new AICompanion({
+    sentinel: new AISentinel({ budgetPath, cooldownPath, now: () => fakeNow }),
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"msedge","title":"哔哩哔哩"}' }),
+    generateFn: async (opts) => {
+      attemptedModels.push(opts.model);
+      return generatePetReply({
+        ...opts,
+        apiKey: "AIzaFakeKeyForTest",
+        fetchFn: async (url) => {
+          if (url.includes("gemini-4-hydrogen")) {
+            return { ok: false, status: 429, headers: new Headers(), text: async () => '{"error":{"message":"FreeTier","details":[{"retryDelay":"3600s"}]}}' };
+          }
+          if (url.includes("gemini-3.8-flash")) {
+            return { ok: false, status: 503, headers: new Headers(), text: async () => "high demand" };
+          }
+          return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "溜去B站摸鱼被本喵抓到咯！[mood:proud]" }] } }] }) };
+        },
+      });
+    },
+  });
+
+  const cfg = {
+    aiEnabled: true,
+    aiProvider: "gemini-ai-studio",
+    aiModel: "gemini-4-hydrogen",
+    aiApiKey: "AIzaFakeKeyForTest",
+    aiAutoFallback: true,
+    aiDailyMaxCalls: 40,
+  };
+  const r1 = await companionA.runQuery({ settings: cfg, trigger: "manual", userQuestion: "猜我在干嘛" });
+  assert.equal(r1.ok, true);
+  assert.deepEqual(attemptedModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash"]);
+  assert.equal(r1.reply.model, "gemini-3.7-flash");
+  assert.equal(r1.reply.fallbackFrom, "gemini-4-hydrogen");
+
+  // Second call after simulated restart skips already backed-off hydrogen and 3.8-flash immediately.
+  const secondAttempts = [];
+  const companionB = new AICompanion({
+    sentinel: new AISentinel({ budgetPath, cooldownPath, now: () => fakeNow + 30000 }),
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    generateFn: async (opts) => {
+      secondAttempts.push(opts.model);
+      return { text: "切回工作啦~", mood: "idle", model: opts.model };
+    },
+  });
+  const r2 = await companionB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "继续写代码" });
+  assert.equal(r2.ok, true);
+  assert.deepEqual(secondAttempts, ["gemini-3.7-flash"]);
 });
 
 test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget assets safely on localhost", async () => {

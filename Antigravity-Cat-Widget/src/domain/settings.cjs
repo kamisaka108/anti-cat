@@ -32,6 +32,8 @@ const DEFAULT_SETTINGS = {
   aiModel: "gemini-4-hydrogen",
   aiEndpoint: "",
   aiApiKey: "",
+  aiAutoFallback: true,
+  aiPersonaPrompt: "",
   aiProactiveOn: true,
   aiScreenMetaOn: true,
   aiCooldownMinutes: 8,
@@ -83,6 +85,7 @@ class SettingsManager {
       "taskNoticeBackgroundOnly",
       "showThirdPartyQuota",
       "aiEnabled",
+      "aiAutoFallback",
       "aiProactiveOn",
       "aiScreenMetaOn",
     ]) {
@@ -111,6 +114,7 @@ class SettingsManager {
     s.aiModel = clampStr(s.aiModel, DEFAULT_SETTINGS.aiModel, 128) || DEFAULT_SETTINGS.aiModel;
     s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);
     s.aiApiKey = clampStr(s.aiApiKey, "", 256);
+    s.aiPersonaPrompt = clampStr(s.aiPersonaPrompt, "", 320);
     s.aiCooldownMinutes = finite(s.aiCooldownMinutes, 8, 1, 120);
     s.aiDailyMaxCalls = finite(s.aiDailyMaxCalls, 40, 1, 500);
     s.aiQuietStartHour = finite(s.aiQuietStartHour, null, 0, 23);

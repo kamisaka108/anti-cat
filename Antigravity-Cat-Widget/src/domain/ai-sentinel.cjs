@@ -17,6 +17,10 @@ function isWithinQuietHours(hour, startHour, endHour) {
   return hour >= startHour || hour < endHour;
 }
 
+function normalizeModelId(model) {
+  return String(model || "").trim().replace(/^models\//i, "");
+}
+
 class AISentinel {
   constructor(options = {}) {
     this.budgetPath = options.budgetPath || null;
@@ -25,6 +29,7 @@ class AISentinel {
     this.lastCallAt = 0;
     this.backoffUntil = 0;
     this.lastEventAt = new Map();
+    this.modelBackoffs = new Map();
     this.budget = this.loadBudget();
     this.loadState();
   }
@@ -40,6 +45,12 @@ class AISentinel {
         if (typeof k === "string" && Number.isFinite(v) && v > 0) this.lastEventAt.set(k, v);
       }
     }
+    if (stored.modelBackoffs && typeof stored.modelBackoffs === "object") {
+      for (const [k, v] of Object.entries(stored.modelBackoffs)) {
+        const clean = normalizeModelId(k);
+        if (clean && Number.isFinite(v) && v > 0) this.modelBackoffs.set(clean, v);
+      }
+    }
   }
 
   saveState() {
@@ -49,6 +60,7 @@ class AISentinel {
       lastCallAt: this.lastCallAt,
       backoffUntil: this.backoffUntil,
       lastEventAt: Object.fromEntries(this.lastEventAt),
+      modelBackoffs: Object.fromEntries(this.modelBackoffs),
     });
   }
 
@@ -101,6 +113,41 @@ class AISentinel {
     this.backoffUntil = Math.max(this.backoffUntil, this.now() + clamped);
     this.saveState();
     return this.backoffUntil;
+  }
+
+  markModelUnavailable(model, durationMs = 30 * 60000) {
+    const clean = normalizeModelId(model);
+    if (!clean) return 0;
+    const clamped = Math.max(30000, Math.min(24 * 3600000, Number(durationMs) || 30 * 60000));
+    const until = Math.max(this.modelBackoffs.get(clean) || 0, this.now() + clamped);
+    this.modelBackoffs.set(clean, until);
+    this.saveState();
+    return until;
+  }
+
+  isModelUnavailable(model) {
+    const clean = normalizeModelId(model);
+    if (!clean) return false;
+    const until = this.modelBackoffs.get(clean) || 0;
+    if (until > this.now()) return true;
+    if (until > 0) {
+      this.modelBackoffs.delete(clean);
+      this.saveState();
+    }
+    return false;
+  }
+
+  pickFallbackCandidates(primaryModel, autoFallback = true, fallbackOrder = []) {
+    const primary = normalizeModelId(primaryModel) || "gemini-4-hydrogen";
+    if (!autoFallback) return [primary];
+    const seen = new Set();
+    const all = [primary, ...fallbackOrder.map(normalizeModelId).filter(Boolean)].filter((m) => {
+      if (seen.has(m)) return false;
+      seen.add(m);
+      return true;
+    });
+    const available = all.filter((m) => !this.isModelUnavailable(m));
+    return available.length ? available : [primary];
   }
 
   canManualChat(settings = {}) {
@@ -180,4 +227,4 @@ function buildCompactContext({
   return parts.join(" | ").slice(0, 560);
 }
 
-module.exports = { AISentinel, buildCompactContext, localDateKey, isWithinQuietHours };
+module.exports = { AISentinel, buildCompactContext, localDateKey, isWithinQuietHours, normalizeModelId };

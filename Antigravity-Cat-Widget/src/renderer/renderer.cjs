@@ -57,6 +57,7 @@
   let aiToastTimer = null;
   let aiToastHideAnim = null;
   let aiToastLastState = null;
+  let pendingAiToastReveal = false;
 
   const AI_MOOD_LABELS = {
     proud: "得意",
@@ -575,8 +576,7 @@
         $("ai-reply").textContent = aiState.lastReply.text;
       }
       $("ai-send").disabled = aiAsking;
-      $("ai-screen").disabled = aiAsking;
-      $("meta").textContent = `${s.aiModel || "Flash"} · 今日 ${stats.callsUsed}/${stats.dailyMax} 次`;
+      $("meta").textContent = `${aiState.lastReply?.model || s.aiModel || "Flash"} · 今日 ${stats.callsUsed}/${stats.dailyMax} 次`;
     } else {
       $("title").textContent = "喵言喵语";
       $("value").hidden = false;
@@ -593,23 +593,30 @@
     if (!$("ai-toast").hidden) positionAiToast();
   }
 
+  function isHostSuspended(state = snapshot) {
+    return Boolean(state?.settings?.hostWindowOnly && state?.visibility && !state.visibility.withinHost);
+  }
+
+  function formatReplyModelMeta(reply) {
+    const model = reply?.model || snapshot?.settings?.aiModel || "AI 伴侣";
+    return reply?.fallbackFrom ? `${model} · 自动顺延(${reply.fallbackFrom})` : model;
+  }
+
   function positionAiToast() {
     const toast = $("ai-toast");
     if (!toast || toast.hidden) return;
     const rect = mascot.getBoundingClientRect();
-    const spriteHeight = snapshot?.spriteSize?.spriteHeight || 202;
     const pointRight = snapshot?.dockSide === "right" || (snapshot?.dockSide !== "left" && snapshot?.facing !== "right");
     toast.dataset.point = pointRight ? "right" : "left";
 
-    const toastWidth = Math.min(232, Math.max(180, window.innerWidth - 16));
+    const toastWidth = Math.min(368, Math.max(260, window.innerWidth - 20));
     toast.style.width = toastWidth + "px";
     const idealViewportLeft = pointRight
-      ? rect.left + rect.width * 0.24 - toastWidth
-      : rect.left + rect.width * 0.76;
-    const clampedViewportLeft = Math.max(6, Math.min(window.innerWidth - toastWidth - 6, idealViewportLeft));
+      ? rect.right - toastWidth + 10
+      : rect.left - 10;
+    const clampedViewportLeft = Math.max(8, Math.min(window.innerWidth - toastWidth - 8, idealViewportLeft));
     toast.style.left = Math.round(clampedViewportLeft - rect.left) + "px";
     toast.style.right = "auto";
-    toast.style.bottom = Math.max(82, Math.min(Math.round(spriteHeight * 0.5), spriteHeight - 36)) + "px";
   }
 
   function hideAiToast() {
@@ -617,6 +624,7 @@
     if (!toast) return;
     clearTimeout(aiToastTimer);
     aiToastTimer = null;
+    pendingAiToastReveal = false;
     clearTimeout(aiToastHideAnim);
     toast.dataset.open = "false";
     aiToastHideAnim = setTimeout(() => {
@@ -626,6 +634,7 @@
 
   function armAiToast(durationMs = aiToastLastState?.durationMs || 14000) {
     clearTimeout(aiToastTimer);
+    if (isHostSuspended()) return;
     if (durationMs > 0) {
       aiToastTimer = setTimeout(hideAiToast, durationMs);
     }
@@ -637,10 +646,16 @@
     }
   }
 
-  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000 } = {}) {
+  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000, withCue = true } = {}) {
     const toast = $("ai-toast");
     if (!toast || !text) return;
     clearTimeout(aiToastHideAnim);
+    clearTimeout(aiToastTimer);
+    if (!closed) {
+      closed = true;
+      clearTimeout(autoHide);
+      render();
+    }
     aiToastLastState = { durationMs };
     $("ai-toast-title").textContent = title;
     const badge = $("ai-toast-mood");
@@ -655,7 +670,13 @@
     requestAnimationFrame(() => {
       toast.dataset.open = "true";
     });
-    armAiToast(durationMs);
+    if (isHostSuspended()) {
+      pendingAiToastReveal = withCue;
+    } else {
+      pendingAiToastReveal = false;
+      if (withCue) playAiReplyCue();
+      armAiToast(durationMs);
+    }
   }
 
   function message(title, body, detail = "", ms = 4500, meta = "") {
@@ -671,28 +692,24 @@
     }
   }
 
-  async function submitAI(withScreenshot = false) {
+  async function submitAI() {
     if (aiAsking) return;
     const question = $("ai-input").value.trim();
-    if (!question && !withScreenshot) return;
+    if (!question) return;
     aiAsking = true;
     markUserInteraction();
     clearTimeout(autoHide);
     render();
     try {
-      const res = await api.aiAsk({
-        question: question || "帮我看看当前屏幕上发生了什么，有什么需要注意的？",
-        withScreenshot,
-      });
+      const res = await api.aiAsk({ question });
       if (res?.ok && res.reply) {
         $("ai-input").value = "";
         applyMoodReaction(res.reply.mood, false);
-        playAiReplyCue();
         showAiToast({
-          title: withScreenshot ? "✦ 星语 · 看屏回复" : "✦ 星语 · AI 回复",
+          title: "✦ 星语 · AI 回复",
           text: res.reply.text,
           mood: res.reply.mood,
-          meta: snapshot?.settings?.aiModel || "AI 伴侣",
+          meta: formatReplyModelMeta(res.reply),
         });
       } else if (res?.error) {
         showAiToast({
@@ -701,6 +718,7 @@
           mood: "worry",
           meta: "请求未成功",
           durationMs: 7000,
+          withCue: false,
         });
       }
     } finally {
@@ -729,14 +747,13 @@
     if (!$("ai-toast").hidden && $("ai-toast").dataset.open === "true") armAiToast();
   });
 
-  $("ai-send").onclick = () => submitAI(false);
-  $("ai-screen").onclick = () => submitAI(true);
+  $("ai-send").onclick = submitAI;
   $("ai-input").addEventListener("focus", () => clearTimeout(autoHide));
   $("ai-input").addEventListener("blur", armBubble);
   $("ai-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      submitAI(false);
+      submitAI();
     }
   });
 
@@ -764,6 +781,7 @@
   };
   $("toggle").onclick = () => {
     markUserInteraction();
+    if (!$("ai-toast").hidden) hideAiToast();
     closed = !closed;
     if (!snapshot.settings.bubbleOn) api.save({ bubbleOn: true });
     armBubble();
@@ -923,6 +941,7 @@
 
   api.subscribe((data) => {
     const prev = snapshot;
+    const wasSuspended = isHostSuspended(prev);
     if (prev && (!data.settings.sound || data.settings.soundSet !== prev.settings.soundSet || data.settings.volume !== prev.settings.volume)) {
       stopSound();
     } else if (prev && !data.settings.actionAudio) {
@@ -957,6 +976,14 @@
       else clearWorkTimers();
     }
     render();
+    if (wasSuspended && !isHostSuspended(data) && !$("ai-toast").hidden && $("ai-toast").dataset.open === "true") {
+      positionAiToast();
+      if (pendingAiToastReveal) {
+        pendingAiToastReveal = false;
+        playAiReplyCue();
+      }
+      armAiToast(aiToastLastState?.durationMs || 14000);
+    }
   });
 
   api.onStep((step) => {
@@ -977,12 +1004,12 @@
   api.onAiReply((reply) => {
     if (!reply?.text || (!snapshot?.settings.aiEnabled && !reply.sourceTitle)) return;
     applyMoodReaction(reply.mood, false);
-    playAiReplyCue();
+    const modelLabel = formatReplyModelMeta(reply);
     showAiToast({
       title: reply.sourceTitle || "✦ 星语 · 主动搭话",
       text: reply.text,
       mood: reply.mood,
-      meta: reply.sourceTitle ? snapshot?.settings?.aiModel || "AI 伴侣" : "Sentinel 低耗触发",
+      meta: reply.sourceTitle ? modelLabel : `${modelLabel} · 主动`,
       durationMs: 14000,
     });
   });
@@ -1045,6 +1072,8 @@
     clearTimeout(timeout);
     clearTimeout(autoHide);
     clearTimeout(hideAnimation);
+    clearTimeout(aiToastTimer);
+    clearTimeout(aiToastHideAnim);
     clearTimeout(eggTimer);
     clearTimeout(clickStreakTimer);
     clearIdleTimers();

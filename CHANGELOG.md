@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.4.0 · 纯陪伴纯对话重构 · Flash 自动顺延切换 · 大尺寸圆角回复气泡与自定义人设 / 2026-11-17
+
+- **移除看屏截图功能，专注纯粹 AI 情绪陪伴挂件**：彻底移除了主气泡 `📷` 按钮、`desktopCapturer` 抓图调用及图像 payload 分支（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)）；保留轻量只读的 **「无图纯文本感知当前前台窗口标题」**（`aiScreenMetaOn`），让星语既知道你在刷网页、看视频还是写文档，又不越权抓屏或耗占视觉 Token。
+- **主模型限额/拥堵自动顺延切换（`aiAutoFallback`）**：[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs) 与 [ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs) 新增分模型冷却追踪与顺延链路（`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`）。遇到 `429` 或 `503` 时自动切换下一可用模型并在回复卡片底栏诚实注明切换来源，跨重启仍保留各模型冷却窗口。
+- **大尺寸圆角矩形回复与主动吐槽气泡（`#ai-toast`）+ 切回 Antigravity 自动保留呈现**：
+  - [widget.css](Antigravity-Cat-Widget/src/renderer/widget.css) 与 [renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs) 将回复气泡升级为挂件头顶上方的舒展大尺寸圆角矩形对话框（`border-radius: 20px`，最高达 `368×296 px`），尾部双思考小圆点指向猫娘头顶。
+  - 在「仅在 Antigravity 窗口内显示」模式下：不在全屏其他应用最顶端抢镜；若你在外看视频/切去 VSCode 时触发后台主动吐槽，自动关闭计时器会**挂起等待**，直到你切回 Antigravity 桌面端才播放提示音并开始 14 秒阅读倒计时。
+- **新增猫娘人设性格提示词输入框（`aiPersonaPrompt`）**：[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html) 新增 320 字内人设提示词定制框，注入到 [ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs) 系统提示词中，强化固定口吻表现力的同时严格保留 65 字内轻量化反馈、`[mood:...]` 动作/语音联动及额度/任务提醒。
+
 ## 1.3.3 · 静默哨兵失败隔离与 429 冷却持久化 · 实装全新风扬捕星版《极夜蓝灰》壁纸 / 2026-11-17
 
 - **修复未发消息也弹出 AI 失败提示及后台偷跑配额**：

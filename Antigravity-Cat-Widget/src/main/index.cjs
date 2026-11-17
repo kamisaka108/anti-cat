@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, nativeImage, globalShortcut, desktopCapturer, powerMonitor, Notification } = require("electron");
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, nativeImage, globalShortcut, powerMonitor, Notification } = require("electron");
 const path = require("node:path");
 const os = require("node:os");
 const { SettingsManager } = require("../domain/settings.cjs");
@@ -68,22 +68,11 @@ if (!app.requestSingleInstanceLock()) {
   const audio = new AudioManager();
   const pack = new CharacterPack();
 
-  async function captureOneShotScreen() {
-    const sources = await desktopCapturer.getSources({
-      types: ["screen"],
-      thumbnailSize: { width: 960, height: 540 },
-    });
-    if (!sources.length || !sources[0].thumbnail || sources[0].thumbnail.isEmpty()) return null;
-    const jpeg = sources[0].thumbnail.toJPEG(75);
-    return { base64: jpeg.toString("base64"), mimeType: "image/jpeg" };
-  }
-
   const companion = new AICompanion({
     sentinel: new AISentinel({
       budgetPath: path.join(dataDir, "ai-budget.json"),
       cooldownPath: path.join(dataDir, "ai-sentinel-state.json"),
     }),
-    captureScreenFn: captureOneShotScreen,
   });
 
   const actionMenuTemplate = pack.listCategories().map((group) => ({
@@ -148,7 +137,6 @@ if (!app.requestSingleInstanceLock()) {
       trigger: triggerKind,
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
-      withScreenshot: false,
     });
     if (res?.ok && res.reply) {
       send("widget:ai-reply", res.reply);
@@ -303,6 +291,8 @@ if (!app.requestSingleInstanceLock()) {
       "aiModel",
       "aiEndpoint",
       "aiApiKey",
+      "aiAutoFallback",
+      "aiPersonaPrompt",
       "aiProactiveOn",
       "aiScreenMetaOn",
       "aiCooldownMinutes",
@@ -474,14 +464,12 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("widget:ai-ask", async (e, payload) => {
     if (!trusted(e)) return null;
     const question = typeof payload?.question === "string" ? payload.question.trim() : "";
-    const withScreenshot = Boolean(payload?.withScreenshot);
     const res = await companion.runQuery({
       settings: settings.getAll(),
       trigger: "manual",
       userQuestion: question || "现在怎么样？",
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
-      withScreenshot,
     });
     publish();
     return res;
@@ -495,7 +483,6 @@ if (!app.requestSingleInstanceLock()) {
       userQuestion: "用一句话和主人打个招呼，证明接口通畅。",
       contextSummary: {},
       lowestQuota: getLowestQuota(),
-      withScreenshot: false,
     });
     if (res?.ok && res.reply) {
       send("widget:ai-reply", { ...res.reply, sourceTitle: "✦ 星语 · 连通测试" });

@@ -207,15 +207,20 @@ async function main(){
   for(let i=0;i<5&&await page.locator("#title").textContent()!=="星语 · AI 伴侣";i++)await page.locator("#next").click();
   await page.waitForFunction(()=>document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
   assert.equal(await page.locator("#page").textContent(),"5 / 5");
+  assert.equal(await page.locator("#ai-screen").count(),0,"Screenshot button must be removed cleanly");
   await page.locator("#close").click();await page.waitForTimeout(210);
   await widget.evaluate(({BrowserWindow})=>{
     const w=BrowserWindow.getAllWindows().find(win=>win.webContents.getURL().endsWith("/index.html"));
-    w.webContents.send("widget:ai-reply",{text:"你好主人，侧边回复框已就绪！",mood:"proud"});
+    w.webContents.send("widget:ai-reply",{text:"主模型今天次数满啦，已经先切到 3.8 Flash 陪你聊天啦~ 想聊点什么或者需要提醒本喵随时都在哦！",mood:"proud",model:"gemini-3.8-flash",fallbackFrom:"gemini-4-hydrogen"});
   });
-  await page.waitForFunction(()=>!document.getElementById("ai-toast").hidden&&document.getElementById("ai-toast-body").textContent.includes("侧边回复框已就绪"));
+  await page.waitForFunction(()=>!document.getElementById("ai-toast").hidden&&document.getElementById("ai-toast-body").textContent.includes("3.8 Flash"));
+  await page.waitForTimeout(240);
   const toastBounds=await page.locator("#ai-toast").boundingBox();
   const winW=await page.evaluate(()=>innerWidth);
   assert(toastBounds&&toastBounds.x>=4&&toastBounds.x+toastBounds.width<=winW-4,"Side AI toast must fit inside widget window");
+  assert(toastBounds.width>=300&&toastBounds.height>=140,"Rounded-rectangle AI toast should provide spacious reading area: "+JSON.stringify(toastBounds));
+  assert(await page.locator("#ai-toast-meta").textContent()==="gemini-3.8-flash · 自动顺延(gemini-4-hydrogen) · 主动");
+  await page.screenshot({path:path.join(out,"widget-ai-toast.png"),omitBackground:true});
   await page.locator("#ai-toast-open").click();
   await page.waitForFunction(()=>document.getElementById("ai-toast").hidden&&document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
   await settings.locator("#aiEnabled").uncheck();
