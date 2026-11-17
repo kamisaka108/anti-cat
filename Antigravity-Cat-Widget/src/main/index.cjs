@@ -12,7 +12,7 @@ const { CharacterPack } = require("../domain/character-pack.cjs");
 const { TaskNoticePolicy } = require("../domain/task-notice-policy.cjs");
 const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
-const { AISentinel } = require("../domain/ai-sentinel.cjs");
+const { AISentinel, AwayTracker } = require("../domain/ai-sentinel.cjs");
 
 const dataDir = process.argv.find((a) => a.startsWith("--data-dir="))?.slice(11) || path.join(os.homedir(), ".antigravity-cat-widget");
 app.setPath("userData", path.join(dataDir, "runtime"));
@@ -129,7 +129,61 @@ if (!app.requestSingleInstanceLock()) {
   };
   const publish = () => send("widget:snapshot", snapshot());
 
-  async function maybeTriggerProactiveAI(triggerKind) {
+  const awayTracker = new AwayTracker({ thresholdMs: 3 * 60000 });
+  let awayReturnTimer = null;
+  let awaySampleTimer = null;
+  let awayDeepSampleTimer = null;
+
+  function clearAwayTimers() {
+    clearTimeout(awayReturnTimer);
+    awayReturnTimer = null;
+    clearTimeout(awaySampleTimer);
+    awaySampleTimer = null;
+    clearTimeout(awayDeepSampleTimer);
+    awayDeepSampleTimer = null;
+  }
+
+  function sampleAwayContextOnce() {
+    if (awayTracker.awayStartedAt === null || settings.get("aiScreenMetaOn") === false) return;
+    companion.screenSense.readActiveWindow().then((meta) => awayTracker.recordAwayMeta(meta)).catch(() => {});
+  }
+
+  function handleAwayStateChange(state) {
+    if (!settings.get("hostWindowOnly")) {
+      clearAwayTimers();
+      awayTracker.reset();
+      return;
+    }
+    const transition = awayTracker.observe(state);
+    if (transition === "entered-away") {
+      clearTimeout(awayReturnTimer);
+      awayReturnTimer = null;
+      clearTimeout(awaySampleTimer);
+      clearTimeout(awayDeepSampleTimer);
+      awaySampleTimer = setTimeout(sampleAwayContextOnce, 15000);
+      awaySampleTimer.unref?.();
+      awayDeepSampleTimer = setTimeout(sampleAwayContextOnce, 75000);
+      awayDeepSampleTimer.unref?.();
+    } else if (transition === "active" && awayTracker.awayStartedAt !== null && !awayReturnTimer) {
+      awayReturnTimer = setTimeout(() => {
+        awayReturnTimer = null;
+        clearTimeout(awaySampleTimer);
+        awaySampleTimer = null;
+        clearTimeout(awayDeepSampleTimer);
+        awayDeepSampleTimer = null;
+        const returned = awayTracker.consumeEligibleReturn();
+        if (returned) {
+          maybeTriggerProactiveAI("away-nudge", returned).catch(() => {});
+        }
+      }, 900);
+      awayReturnTimer.unref?.();
+    } else if (transition === "away" && awayReturnTimer) {
+      clearTimeout(awayReturnTimer);
+      awayReturnTimer = null;
+    }
+  }
+
+  async function maybeTriggerProactiveAI(triggerKind, awayInfo = null) {
     const s = settings.getAll();
     if (!s.aiEnabled || !s.aiProactiveOn) return;
     const res = await companion.runQuery({
@@ -137,6 +191,7 @@ if (!app.requestSingleInstanceLock()) {
       trigger: triggerKind,
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
+      awayInfo,
     });
     if (res?.ok && res.reply) {
       send("widget:ai-reply", res.reply);
@@ -621,6 +676,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   sm.subscribe(publish);
   foreground.on("change", () => {
+    handleAwayStateChange(foreground.state);
     if (syncVisibility() !== false) publish();
   });
 

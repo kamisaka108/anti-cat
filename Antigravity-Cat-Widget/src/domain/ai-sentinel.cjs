@@ -211,9 +211,16 @@ function buildCompactContext({
   contextSummary = {},
   screenMeta = {},
   lowestQuota = null,
+  awayInfo = null,
 } = {}) {
   const parts = [];
   parts.push(`触发=${trigger}`);
+  if (awayInfo?.awayMinutes) parts.push(`离开时长=${awayInfo.awayMinutes}分钟`);
+  if (awayInfo?.awayScreenMeta?.app || awayInfo?.awayScreenMeta?.title) {
+    const awayMeta = awayInfo.awayScreenMeta;
+    const awayTag = awayMeta.appKind && awayMeta.appKind !== "unknown" ? `${awayMeta.app}(${awayMeta.appKind})` : awayMeta.app;
+    parts.push(`离开期间去看了=${[awayTag, awayMeta.title].filter(Boolean).join(" - ")}`);
+  }
   if (contextSummary.userTopic) parts.push(`最近任务=${contextSummary.userTopic}`);
   if (contextSummary.recentTools?.length) parts.push(`工具=${contextSummary.recentTools.slice(0, 4).join(",")}`);
   if (contextSummary.lastError) parts.push(`最近报错=${contextSummary.lastError}`);
@@ -227,4 +234,66 @@ function buildCompactContext({
   return parts.join(" | ").slice(0, 560);
 }
 
-module.exports = { AISentinel, buildCompactContext, localDateKey, isWithinQuietHours, normalizeModelId };
+class AwayTracker {
+  constructor({ thresholdMs = 3 * 60000, now = Date.now } = {}) {
+    this.thresholdMs = thresholdMs;
+    this.now = now;
+    this.seenHost = false;
+    this.awayStartedAt = null;
+    this.awayScreenMeta = null;
+  }
+
+  observe(foregroundState = {}) {
+    const kind = foregroundState?.kind || "unknown";
+    if (kind === "unknown") return "unknown";
+
+    const activeInHost = (kind === "host" || kind === "self") && foregroundState.behindForeground !== true;
+    if (activeInHost) {
+      this.seenHost = true;
+      return "active";
+    }
+
+    const isAway = kind === "other" || ((kind === "host" || kind === "self") && foregroundState.behindForeground === true);
+    if (isAway && this.seenHost) {
+      if (this.awayStartedAt === null) {
+        this.awayStartedAt = this.now();
+        this.awayScreenMeta = null;
+        return "entered-away";
+      }
+      return "away";
+    }
+    return "unchanged";
+  }
+
+  recordAwayMeta(meta) {
+    if (this.awayStartedAt === null || !meta) return;
+    const app = String(meta.app || "").trim();
+    if (!app || app.toLowerCase().includes("antigravity")) return;
+    this.awayScreenMeta = {
+      app,
+      appKind: meta.appKind || "other",
+      title: String(meta.title || "").trim(),
+    };
+  }
+
+  consumeEligibleReturn() {
+    if (this.awayStartedAt === null) return null;
+    const awayMs = Math.max(0, this.now() - this.awayStartedAt);
+    const awayScreenMeta = this.awayScreenMeta;
+    this.awayStartedAt = null;
+    this.awayScreenMeta = null;
+    if (awayMs < this.thresholdMs) return null;
+    return {
+      awayMs,
+      awayMinutes: Math.max(3, Math.round(awayMs / 60000)),
+      awayScreenMeta,
+    };
+  }
+
+  reset() {
+    this.awayStartedAt = null;
+    this.awayScreenMeta = null;
+  }
+}
+
+module.exports = { AISentinel, AwayTracker, buildCompactContext, localDateKey, isWithinQuietHours, normalizeModelId };

@@ -40,6 +40,7 @@ class AICompanion {
     userQuestion = "",
     contextSummary = {},
     lowestQuota = null,
+    awayInfo = null,
   } = {}) {
     if (this.busy) {
       return { ok: false, reason: "busy", error: "本喵正在思考上一条问题，等一下下~" };
@@ -72,6 +73,7 @@ class AICompanion {
         contextSummary,
         screenMeta,
         lowestQuota,
+        awayInfo,
       });
 
       this.sentinel.recordCall();

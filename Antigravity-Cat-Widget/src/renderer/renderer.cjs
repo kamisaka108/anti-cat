@@ -1005,8 +1005,9 @@
     if (!reply?.text || (!snapshot?.settings.aiEnabled && !reply.sourceTitle)) return;
     applyMoodReaction(reply.mood, false);
     const modelLabel = formatReplyModelMeta(reply);
+    const defaultTitle = reply.trigger === "away-nudge" ? "✦ 星语 · 欢迎回来" : "✦ 星语 · 主动搭话";
     showAiToast({
-      title: reply.sourceTitle || "✦ 星语 · 主动搭话",
+      title: reply.sourceTitle || defaultTitle,
       text: reply.text,
       mood: reply.mood,
       meta: reply.sourceTitle ? modelLabel : `${modelLabel} · 主动`,

@@ -11,7 +11,7 @@ const { TaskNoticePolicy } = require("../src/domain/task-notice-policy.cjs");
 const { TranscriptAdapter } = require("../src/adapters/transcript-adapter.cjs");
 const { SettingsManager } = require("../src/domain/settings.cjs");
 const { ScreenSense, sanitizeWindowTitle, classifyApp } = require("../src/adapters/screen-sense.cjs");
-const { AISentinel, buildCompactContext, isWithinQuietHours } = require("../src/domain/ai-sentinel.cjs");
+const { AISentinel, AwayTracker, buildCompactContext, isWithinQuietHours } = require("../src/domain/ai-sentinel.cjs");
 const { generatePetReply, parseMoodReply } = require("../src/adapters/ai-provider.cjs");
 const { AICompanion } = require("../src/domain/ai-companion.cjs");
 const { createOverlayServer, resolveSafeStaticPath } = require("../../tools/live-overlay-server.cjs");
@@ -446,6 +446,53 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   const r2 = await companionB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "继续写代码" });
   assert.equal(r2.ok, true);
   assert.deepEqual(secondAttempts, ["gemini-3.7-flash"]);
+});
+
+test("AwayTracker ignores brief <3m switches and triggers away-nudge with away screen context after >=3m", async () => {
+  let fakeNow = new Date("2026-11-17T15:00:00").getTime();
+  const tracker = new AwayTracker({ thresholdMs: 3 * 60000, now: () => fakeNow });
+
+  // Initial unknown or away before host is seen must never fire on boot.
+  assert.equal(tracker.observe({ kind: "unknown" }), "unknown");
+  assert.equal(tracker.observe({ kind: "other" }), "unchanged");
+
+  // User active in Antigravity, then leaves (behindForeground or minimized) for 2 minutes (< 3m threshold).
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false }), "active");
+  assert.equal(tracker.observe({ kind: "host", behindForeground: true }), "entered-away");
+  tracker.recordAwayMeta({ app: "msedge", appKind: "browser", title: "哔哩哔哩" });
+  fakeNow += 120 * 1000;
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false }), "active");
+  assert.equal(tracker.consumeEligibleReturn(), null);
+
+  // User minimizes Antigravity for 4 minutes (>= 3m threshold), visits VSCode, then returns.
+  assert.equal(tracker.observe({ kind: "other" }), "entered-away");
+  tracker.recordAwayMeta({ app: "Antigravity", appKind: "ide", title: "ignore self" });
+  tracker.recordAwayMeta({ app: "Code", appKind: "ide", title: "README.md - Visual Studio Code" });
+  fakeNow += 4 * 60000;
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false }), "active");
+  const awayInfo = tracker.consumeEligibleReturn();
+  assert.equal(awayInfo.awayMinutes, 4);
+  assert.equal(awayInfo.awayScreenMeta.app, "Code");
+
+  let sentPrompt = "";
+  const dir = tmpDir();
+  const companion = new AICompanion({
+    sentinel: new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow }),
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"workspace"}' }),
+    generateFn: async (opts) => {
+      sentPrompt = opts.userText;
+      return { text: "写完 VSCode 文档回来啦？快喝口水~", mood: "proud", model: opts.model };
+    },
+  });
+  const nudge = await companion.runQuery({
+    settings: { aiEnabled: true, aiProvider: "gemini-ai-studio", aiModel: "gemini-3.8-flash", aiApiKey: "AIzaFake", aiProactiveOn: true, aiDailyMaxCalls: 40 },
+    trigger: "away-nudge",
+    awayInfo,
+  });
+  assert.equal(nudge.ok, true);
+  assert.equal(nudge.reply.trigger, "away-nudge");
+  assert(sentPrompt.includes("离开时长=4分钟"));
+  assert(sentPrompt.includes("离开期间去看了=Code(ide) - README.md - Visual Studio Code"));
 });
 
 test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget assets safely on localhost", async () => {

@@ -1,5 +1,9 @@
 # 更新记录
 
+## 1.4.1 · 接入离开超 3 分钟切回问候吐槽（`away-nudge`） / 2026-11-17
+
+- **接入 `away-nudge` 离开回访触发器**：[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs) 新增 `AwayTracker` 并在 [index.cjs](Antigravity-Cat-Widget/src/main/index.cjs) 接通宿主状态监听。当你最小化或切出 Antigravity 去浏览/看视频/用 VSCode **超过 3 分钟（≥ 180 秒）** 再切回 Antigravity 并停稳后（受全局冷却、每日上限与 429 退避保护），星语会结合你离开期间去过的前台应用标题自动在头顶大圆角矩形气泡框里以 **「✦ 星语 · 欢迎回来」** 问候吐槽（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）。
+
 ## 1.4.0 · 纯陪伴纯对话重构 · Flash 自动顺延切换 · 大尺寸圆角回复气泡与自定义人设 / 2026-11-17
 
 - **移除看屏截图功能，专注纯粹 AI 情绪陪伴挂件**：彻底移除了主气泡 `📷` 按钮、`desktopCapturer` 抓图调用及图像 payload 分支（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)）；保留轻量只读的 **「无图纯文本感知当前前台窗口标题」**（`aiScreenMetaOn`），让星语既知道你在刷网页、看视频还是写文档，又不越权抓屏或耗占视觉 Token。
