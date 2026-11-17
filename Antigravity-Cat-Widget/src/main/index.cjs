@@ -195,6 +195,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     if (res?.ok && res.reply) {
       send("widget:ai-reply", res.reply);
+      if (win && !win.isDestroyed() && win.isVisible()) win.webContents.invalidate();
       publish();
     }
   }

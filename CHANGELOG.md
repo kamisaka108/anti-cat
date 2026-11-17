@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.4.2 · 修复晚高峰 404/503/超时顺延断裂与 `away-nudge` 失效锁死 / 2026-11-17
+
+- **替换为实测高速可用 Flash 顺延链（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）**：移除了已被服务端下线返回 `404` 的 `gemini-2.5-flash` / `gemini-2.5-flash-lite`，切换为实测晚高峰仍稳定 `1.5–5.5s` 返回 `200 OK` 的链路：`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3-flash-preview` → `gemini-3.5-flash-lite` → `gemini-flash-lite-latest`；同时放宽 `parseMoodReply` 识别 `[proud]` 等无前缀短情绪标签。
+- **修复顺延遇到单模型超时即中断及失败误锁冷却（[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)）**：
+  - 此前 `gemini-3.8-flash` 超时后直接 `break` 放弃后续备用模型；现改为记入临时冷却并继续无缝尝试后续高速备用 Flash，且为备选与后台触发设置紧凑 `12–14s` 单跳超时避免长时间空等。
+  - 后台主动触发（含 `away-nudge`）若因网络/503 失败未成功出泡，**不再记录 12 分钟事件冷却与 8 分钟全局冷却**，仅温和退避 90 秒即可重新触发。
+- **补充切回重绘保障（[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：主动气泡发送后若挂件处于显示态立即调用 `invalidate()` 刷新透明层绘制。
+
 ## 1.4.1 · 接入离开超 3 分钟切回问候吐槽（`away-nudge`） / 2026-11-17
 
 - **接入 `away-nudge` 离开回访触发器**：[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs) 新增 `AwayTracker` 并在 [index.cjs](Antigravity-Cat-Widget/src/main/index.cjs) 接通宿主状态监听。当你最小化或切出 Antigravity 去浏览/看视频/用 VSCode **超过 3 分钟（≥ 180 秒）** 再切回 Antigravity 并停稳后（受全局冷却、每日上限与 429 退避保护），星语会结合你离开期间去过的前台应用标题自动在头顶大圆角矩形气泡框里以 **「✦ 星语 · 欢迎回来」** 问候吐槽（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）。

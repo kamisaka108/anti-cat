@@ -3,6 +3,7 @@ const { generatePetReply, AI_STUDIO_FALLBACK_ORDER } = require("../adapters/ai-p
 const { ScreenSense } = require("../adapters/screen-sense.cjs");
 
 function isRetryableModelFailure(error) {
+  if (error?.isTimeout) return true;
   const status = error?.status;
   if ([404, 429, 502, 503, 504].includes(status)) return true;
   return /\((?:404|429|502|503|504)/.test(String(error?.message || ""));
@@ -65,6 +66,7 @@ class AICompanion {
 
     this.busy = true;
     if (isManual) this.lastError = null;
+    const prevLastCallAt = this.sentinel.lastCallAt;
     try {
       const screenMeta = settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
       const compactPrompt = buildCompactContext({
@@ -77,13 +79,12 @@ class AICompanion {
       });
 
       this.sentinel.recordCall();
-      if (!isManual) this.sentinel.markProactiveEvent(trigger);
 
       const provider = settings.aiProvider || "gemini-ai-studio";
       const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
       const useFallback = provider === "gemini-ai-studio" && settings.aiAutoFallback !== false;
       const candidates = useFallback
-        ? this.sentinel.pickFallbackCandidates(primaryModel, true, AI_STUDIO_FALLBACK_ORDER).slice(0, 4)
+        ? this.sentinel.pickFallbackCandidates(primaryModel, true, AI_STUDIO_FALLBACK_ORDER).slice(0, 5)
         : [primaryModel];
 
       let reply = null;
@@ -93,6 +94,12 @@ class AICompanion {
       for (let i = 0; i < candidates.length; i++) {
         const candidateModel = candidates[i];
         const hasNext = i + 1 < candidates.length;
+        const candidateTimeoutMs =
+          provider === "gemini-ai-studio" && (hasNext || !isManual)
+            ? candidateModel.startsWith("gemini-4")
+              ? 14000
+              : 12000
+            : undefined;
         try {
           reply = await this.generateFn({
             provider,
@@ -102,6 +109,7 @@ class AICompanion {
             apiKey: settings.aiApiKey,
             userText: compactPrompt,
             history: this.history,
+            timeoutMs: candidateTimeoutMs,
             // Only do single-attempt upstream call when switching candidates so replies stay snappy.
             maxRetries: hasNext ? 0 : isManual ? 1 : 0,
           });
@@ -116,8 +124,7 @@ class AICompanion {
           } else if (err?.status === 404 || /\(404/.test(String(err?.message || ""))) {
             this.sentinel.markModelUnavailable(candidateModel, 6 * 3600000);
           } else if (err?.isTimeout) {
-            this.sentinel.markModelUnavailable(candidateModel, 2 * 60000);
-            break;
+            this.sentinel.markModelUnavailable(candidateModel, 5 * 60000);
           }
           if (!useFallback || !hasNext || !isRetryableModelFailure(err)) {
             throw err;
@@ -127,6 +134,7 @@ class AICompanion {
 
       if (!reply) throw lastFailure || new Error("请求未成功");
 
+      if (!isManual) this.sentinel.markProactiveEvent(trigger);
       if (userQuestion) this.pushHistory("user", userQuestion);
       this.pushHistory("assistant", reply.text);
       this.lastError = null;
@@ -143,6 +151,10 @@ class AICompanion {
       const message = error.message || "请求未成功";
       if (error.status === 429 || /\(429/.test(message)) {
         this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
+      } else if (!isManual) {
+        // Failed background triggers must not lock out proactive events for a full 12m cooldown.
+        this.sentinel.lastCallAt = prevLastCallAt;
+        this.sentinel.applyBackoff(90 * 1000);
       }
       if (isManual) this.lastError = message;
       return { ok: false, error: message, silent: !isManual, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };

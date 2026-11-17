@@ -3,9 +3,10 @@ const DEFAULT_PERSONA = "你是“星语”（Gemini 星空猫娘桌面伴侣）
 const AI_STUDIO_FALLBACK_ORDER = [
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
-  "gemini-3.7-flash",
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
+  "gemini-3.6-flash",
+  "gemini-3-flash-preview",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
 ];
 
 function buildSystemPrompt(customPersona = "") {
@@ -28,7 +29,7 @@ function parseMoodReply(rawText) {
   const text = String(rawText || "").trim();
   let mood = "idle";
   const cleaned = text
-    .replace(/\[mood:([a-z]+)\]/gi, (_m, tag) => {
+    .replace(/\[(?:mood:)?(proud|thinking|shy|worry|idle)\]/gi, (_m, tag) => {
       const low = String(tag || "").toLowerCase();
       if (ALLOWED_MOODS.has(low)) mood = low;
       return "";

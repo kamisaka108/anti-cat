@@ -223,6 +223,7 @@ test("AISentinel enforces budget persistence (counter only), quiet hours wraparo
 
 test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatible and custom persona cleanly", async () => {
   assert.deepEqual(parseMoodReply("写完啦，快夸本喵！[mood:proud]"), { text: "写完啦，快夸本喵！", mood: "proud" });
+  assert.deepEqual(parseMoodReply("哼，自制力有待提高哦！[proud]"), { text: "哼，自制力有待提高哦！", mood: "proud" });
 
   let lastReq = null;
   const mockFetch = async (url, init) => {
@@ -429,8 +430,8 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   };
   const r1 = await companionA.runQuery({ settings: cfg, trigger: "manual", userQuestion: "猜我在干嘛" });
   assert.equal(r1.ok, true);
-  assert.deepEqual(attemptedModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.7-flash"]);
-  assert.equal(r1.reply.model, "gemini-3.7-flash");
+  assert.deepEqual(attemptedModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]);
+  assert.equal(r1.reply.model, "gemini-3.6-flash");
   assert.equal(r1.reply.fallbackFrom, "gemini-4-hydrogen");
 
   // Second call after simulated restart skips already backed-off hydrogen and 3.8-flash immediately.
@@ -445,7 +446,56 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   });
   const r2 = await companionB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "继续写代码" });
   assert.equal(r2.ok, true);
-  assert.deepEqual(secondAttempts, ["gemini-3.7-flash"]);
+  assert.deepEqual(secondAttempts, ["gemini-3.6-flash"]);
+
+  // Timeout on a model during fallback continues cleanly to fast Flash-Lite instead of breaking early,
+  // and failed proactive calls only set short 90s backoff without locking out away-nudge for 12 minutes.
+  const timeoutSentinel = new AISentinel({ budgetPath: path.join(tmpDir(), "tb.json"), cooldownPath: path.join(tmpDir(), "tc.json"), now: () => fakeNow });
+  const timeoutChain = [];
+  const timeoutCompanion = new AICompanion({
+    sentinel: timeoutSentinel,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    generateFn: async (opts) => {
+      timeoutChain.push(opts.model);
+      if (opts.model === "gemini-4-hydrogen") {
+        const e = new Error("timeout");
+        e.isTimeout = true;
+        throw e;
+      }
+      if (opts.model === "gemini-3.8-flash") {
+        const e = new Error("503 busy");
+        e.status = 503;
+        throw e;
+      }
+      if (opts.model === "gemini-3.6-flash") {
+        const e = new Error("503 busy");
+        e.status = 503;
+        throw e;
+      }
+      return { text: "切到极速 Flash 回应啦！", mood: "proud", model: opts.model };
+    },
+  });
+  const tr = await timeoutCompanion.runQuery({ settings: { ...cfg, aiProactiveOn: true }, trigger: "away-nudge" });
+  assert.equal(tr.ok, true);
+  assert.deepEqual(timeoutChain, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]);
+  assert.equal(tr.reply.model, "gemini-3-flash-preview");
+
+  // Failed proactive attempt restores lastCallAt and does not burn event cooldown.
+  const failSentinel = new AISentinel({ budgetPath: path.join(tmpDir(), "fb.json"), cooldownPath: path.join(tmpDir(), "fc.json"), now: () => fakeNow });
+  const failCompanion = new AICompanion({
+    sentinel: failSentinel,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    generateFn: async () => {
+      const e = new Error("503 overloaded");
+      e.status = 503;
+      throw e;
+    },
+  });
+  const pf = await failCompanion.runQuery({ settings: { ...cfg, aiAutoFallback: false, aiProactiveOn: true }, trigger: "away-nudge" });
+  assert.equal(pf.ok, false);
+  assert.equal(failSentinel.lastEventAt.has("away-nudge"), false);
+  fakeNow += 95 * 1000;
+  assert.equal(failSentinel.evaluateProactive({ settings: { ...cfg, aiProactiveOn: true }, eventKind: "away-nudge" }).trigger, true);
 });
 
 test("AwayTracker ignores brief <3m switches and triggers away-nudge with away screen context after >=3m", async () => {
