@@ -3,11 +3,22 @@ const DEFAULT_PERSONA = "你是“星语”（Gemini 星空猫娘桌面伴侣）
 const AI_STUDIO_FALLBACK_ORDER = [
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
-  "gemini-3.6-flash",
   "gemini-3-flash-preview",
+  "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
   "gemini-flash-lite-latest",
 ];
+
+function resolveGeminiThinkingConfig(modelId) {
+  const id = String(modelId || "").trim().toLowerCase();
+  if (/^gemini-4(?:-|$)/.test(id) || /^gemini-3\.[789]/.test(id)) {
+    return { thinkingLevel: "LOW" };
+  }
+  if (/^gemini-3(?:\.[056])?-flash(?:-preview|-lite)?$/.test(id) || /^gemini-flash(?:-lite)?-latest$/.test(id)) {
+    return { thinkingLevel: "MINIMAL" };
+  }
+  return null;
+}
 
 function buildSystemPrompt(customPersona = "") {
   const cleanedPersona = typeof customPersona === "string" ? customPersona.trim().slice(0, 320) : "";
@@ -127,11 +138,12 @@ async function callGeminiAIStudio({
   contents.push({ role: "user", parts: [{ text: userText }] });
 
   const generationConfig = {
-    maxOutputTokens: isG4 ? 1024 : 512,
+    maxOutputTokens: 1024,
     temperature: 0.78,
   };
-  if (isG4) {
-    generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
+  const thinkingConfig = resolveGeminiThinkingConfig(modelId);
+  if (thinkingConfig) {
+    generationConfig.thinkingConfig = thinkingConfig;
   }
 
   const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 25000);

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.4.3 · 修复 Gemini 3.x 默认思考挤占导致的半截句截断与顺延提速 / 2026-11-17
+
+- **彻底修复输出半句截断（`MAX_TOKENS`）**：此前非 Gemini 4 模型默认 `maxOutputTokens: 512` 且未传 `thinkingConfig`，导致 `gemini-3.6-flash` / `gemini-3-flash-preview` 先在内部消耗约 `480–492` 个思考 token 后仅剩十几字额度即触发 `MAX_TOKENS` 硬截断（例如在形容词一半处戛然而止）。现统一放宽至 `maxOutputTokens: 1024`，并按型号精准下发兼容思考档位（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）：
+  - `gemini-3-flash-preview` / `gemini-3.6-flash` / `gemini-3.5-flash-lite` / `gemini-flash-lite-latest` 自动采用 `thinkingLevel: "MINIMAL"`（零多余内耗、实测 `1.1–1.3s` 完整输出）；
+  - `gemini-4-*` 与 `gemini-3.7/3.8-flash` 采用兼容的 `thinkingLevel: "LOW"`。
+- **顺延链按实测速度重排**：将 `gemini-3-flash-preview`（`~1.2s`）前置至 `gemini-3.6-flash` 之前，顺延响应大幅提速；略微放宽主气泡第 5 页文本高度至 `92px`（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）。
+
 ## 1.4.2 · 修复晚高峰 404/503/超时顺延断裂与 `away-nudge` 失效锁死 / 2026-11-17
 
 - **替换为实测高速可用 Flash 顺延链（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）**：移除了已被服务端下线返回 `404` 的 `gemini-2.5-flash` / `gemini-2.5-flash-lite`，切换为实测晚高峰仍稳定 `1.5–5.5s` 返回 `200 OK` 的链路：`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3-flash-preview` → `gemini-3.5-flash-lite` → `gemini-flash-lite-latest`；同时放宽 `parseMoodReply` 识别 `[proud]` 等无前缀短情绪标签。

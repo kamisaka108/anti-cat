@@ -247,8 +247,20 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   });
   assert.equal(gemReply.mood, "shy");
   assert.equal(lastReq.headers["x-goog-api-key"], "AIzaFakeKeyForTest");
+  assert.equal(lastReq.body.generationConfig.maxOutputTokens, 1024);
+  assert.equal(lastReq.body.generationConfig.thinkingConfig.thinkingLevel, "LOW");
   assert(lastReq.body.systemInstruction.parts[0].text.includes("自称本小姐"));
   assert(lastReq.body.systemInstruction.parts[0].text.includes("不超过 65 个字"));
+
+  await generatePetReply({
+    provider: "gemini-ai-studio",
+    apiKey: "AIzaFakeKeyForTest",
+    model: "gemini-3-flash-preview",
+    userText: "fast ping",
+    fetchFn: mockFetch,
+  });
+  assert.equal(lastReq.body.generationConfig.maxOutputTokens, 1024);
+  assert.equal(lastReq.body.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
 
   const ollamaReply = await generatePetReply({
     provider: "ollama",
@@ -430,8 +442,8 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   };
   const r1 = await companionA.runQuery({ settings: cfg, trigger: "manual", userQuestion: "猜我在干嘛" });
   assert.equal(r1.ok, true);
-  assert.deepEqual(attemptedModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]);
-  assert.equal(r1.reply.model, "gemini-3.6-flash");
+  assert.deepEqual(attemptedModels, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3-flash-preview"]);
+  assert.equal(r1.reply.model, "gemini-3-flash-preview");
   assert.equal(r1.reply.fallbackFrom, "gemini-4-hydrogen");
 
   // Second call after simulated restart skips already backed-off hydrogen and 3.8-flash immediately.
@@ -446,7 +458,7 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   });
   const r2 = await companionB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "继续写代码" });
   assert.equal(r2.ok, true);
-  assert.deepEqual(secondAttempts, ["gemini-3.6-flash"]);
+  assert.deepEqual(secondAttempts, ["gemini-3-flash-preview"]);
 
   // Timeout on a model during fallback continues cleanly to fast Flash-Lite instead of breaking early,
   // and failed proactive calls only set short 90s backoff without locking out away-nudge for 12 minutes.
@@ -467,18 +479,18 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
         e.status = 503;
         throw e;
       }
-      if (opts.model === "gemini-3.6-flash") {
+      if (opts.model === "gemini-3-flash-preview") {
         const e = new Error("503 busy");
         e.status = 503;
         throw e;
       }
-      return { text: "切到极速 Flash 回应啦！", mood: "proud", model: opts.model };
+      return { text: "切到 3.6 Flash 回应啦！", mood: "proud", model: opts.model };
     },
   });
   const tr = await timeoutCompanion.runQuery({ settings: { ...cfg, aiProactiveOn: true }, trigger: "away-nudge" });
   assert.equal(tr.ok, true);
-  assert.deepEqual(timeoutChain, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview"]);
-  assert.equal(tr.reply.model, "gemini-3-flash-preview");
+  assert.deepEqual(timeoutChain, ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3-flash-preview", "gemini-3.6-flash"]);
+  assert.equal(tr.reply.model, "gemini-3.6-flash");
 
   // Failed proactive attempt restores lastCallAt and does not burn event cooldown.
   const failSentinel = new AISentinel({ budgetPath: path.join(tmpDir(), "fb.json"), cooldownPath: path.join(tmpDir(), "fc.json"), now: () => fakeNow });
