@@ -310,6 +310,22 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   assert.equal(g4Reply.text, "一切正常喵~");
   assert.equal(g4Reply.mood, "proud");
 
+  let transientAttempts = 0;
+  const retryReply = await generatePetReply({
+    provider: "gemini-ai-studio",
+    apiKey: "AIzaFakeKeyForTest",
+    model: "gemini-4-hydrogen",
+    userText: "测试瞬时繁忙重试",
+    fetchFn: async () => {
+      transientAttempts++;
+      if (transientAttempts === 1) return { ok: false, status: 503, text: async () => "overloaded" };
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: "重连成功啦喵~ [mood:shy]" }] } }] }) };
+    },
+  });
+  assert.equal(transientAttempts, 2);
+  assert.equal(retryReply.text, "重连成功啦喵~");
+  assert.equal(retryReply.mood, "shy");
+
   const sm = new SettingsManager(path.join(tmpDir(), "settings.json"));
   assert.equal(sm.get("idleRotationOn"), true);
   assert.equal(sm.get("idleFrequency"), "normal");

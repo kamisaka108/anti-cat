@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.3.2 · 修复 Gemini 4 超时与代理链路 · 重绘升级《极夜蓝灰》壁纸 / 2026-11-17
+
+- **彻底解决 `AI Studio 请求超时` 问题**：[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs) 优先选用 Electron 原生 Chromium `net.fetch`（原生自动继承 Windows 系统代理 `127.0.0.1:7891`），将 `gemini-4-*` 请求超时从 `18s` 放宽至 `45s`（匹配实测 11–21s 思考+看屏往返），并为上游偶发 `502/503/504` 增加 1 次静默短间隔重试。
+- **修复主气泡关闭按钮 `×` 与 `问` 按钮重叠**：[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css) 将 `.agy-bubble__title` 恢复为相对定位基准，把 `×` 锚回标题右上角。
+- **重绘并启用高清近景《极夜蓝灰》壁纸**：新生成 3 组同档精致度的近景候选图，并默认实装月夜极光书房窗景款（`1672×941` PNG + 新 SHA-256）。
+
 ## 1.3.1 · 修复透明深色宿主误判反白与连通测试侧边弹窗 / 2026-11-17
 
 - **修复重开 Antigravity 后整体界面发白发亮（“反色”）问题**：[theme.cjs](Antigravity-Dream-Skin/src/host/theme.cjs) 此前仅在 `#root` 挂载瞬间读取一次背景色，当透明 `#root`（`rgba(0,0,0,0)`）未绘出实体深色底色时退回 `"#fff"` 并锁定 `dark = false`，把浅色白底调色板套到深色模式白色文字上（且切主题不会重检）。现改为结合 `.dark`/`dark-theme` 类名、`color-scheme`、原生背景、实际前景色亮度与系统深色偏好动态判定，并在冷启动延迟加载时在 `scan()` 中自动重校准调色板。

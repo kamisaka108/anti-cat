@@ -21,8 +21,19 @@ function classifyHttpError(status, provider, bodyText = "") {
   if (status === 401 || status === 403) return `${provider} 认证失败，请检查 API Key 或权限 (${status})`;
   if (status === 404) return `${provider} 模型或接口地址不存在 (404)`;
   if (status === 429) return `${provider} 请求触发速率限制 (429)，稍后再试`;
+  if (status === 502 || status === 503 || status === 504) return `${provider} 服务端暂时繁忙 (${status})，请稍后再试`;
   const detail = String(bodyText || "").replace(/\s+/g, " ").slice(0, 80);
   return `${provider} 请求失败 (${status})${detail ? ": " + detail : ""}`;
+}
+
+function resolveDefaultFetch() {
+  try {
+    const { app, net } = require("electron");
+    if (app?.isReady?.() && typeof net?.fetch === "function") {
+      return net.fetch.bind(net);
+    }
+  } catch {}
+  return globalThis.fetch;
 }
 
 function isGemini4Model(model) {
@@ -36,7 +47,7 @@ async function callGeminiAIStudio({
   history = [],
   imageBase64 = null,
   imageMimeType = "image/jpeg",
-  fetchFn = globalThis.fetch,
+  fetchFn = resolveDefaultFetch(),
   timeoutMs,
 }) {
   if (!apiKey) throw new Error("请先在设置中填写 Google AI Studio API Key");
@@ -63,39 +74,48 @@ async function callGeminiAIStudio({
     generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
   }
 
-  const effectiveTimeout = timeoutMs ?? (isG4 ? 18000 : 12000);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
-  timer.unref?.();
-  try {
-    const res = await fetchFn(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: DEFAULT_SYSTEM_PROMPT }] },
-        contents,
-        generationConfig,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      throw new Error(classifyHttpError(res.status, "AI Studio", errBody));
+  const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 30000);
+  const payloadStr = JSON.stringify({
+    systemInstruction: { parts: [{ text: DEFAULT_SYSTEM_PROMPT }] },
+    contents,
+    generationConfig,
+  });
+
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+    timer.unref?.();
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: payloadStr,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        throw new Error(classifyHttpError(res.status, "AI Studio", errBody));
+      }
+      const json = await res.json();
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      const visibleParts = parts.filter((p) => p && !p.thought && typeof p.text === "string");
+      const raw = (visibleParts.length ? visibleParts : parts).map((p) => p.text || "").join("").trim();
+      if (!raw) throw new Error("AI Studio 未返回有效回复文本");
+      return parseMoodReply(raw);
+    } catch (err) {
+      if (err.name === "AbortError") throw new Error("AI Studio 请求超时，已切回静默等待");
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    const json = await res.json();
-    const parts = json?.candidates?.[0]?.content?.parts || [];
-    const visibleParts = parts.filter((p) => p && !p.thought && typeof p.text === "string");
-    const raw = (visibleParts.length ? visibleParts : parts).map((p) => p.text || "").join("").trim();
-    if (!raw) throw new Error("AI Studio 未返回有效回复文本");
-    return parseMoodReply(raw);
-  } catch (err) {
-    if (err.name === "AbortError") throw new Error("AI Studio 请求超时，已切回静默等待");
-    throw err;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -155,8 +175,8 @@ async function callOpenAICompatible({
   history = [],
   imageBase64 = null,
   imageMimeType = "image/jpeg",
-  fetchFn = globalThis.fetch,
-  timeoutMs = 15000,
+  fetchFn = resolveDefaultFetch(),
+  timeoutMs = 30000,
 }) {
   if (!endpoint) throw new Error("请填写兼容接口地址 (Base URL)");
   const trimmed = endpoint.replace(/\/+$/, "");
