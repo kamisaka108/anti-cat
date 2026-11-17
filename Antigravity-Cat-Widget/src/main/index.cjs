@@ -12,6 +12,7 @@ const { CharacterPack } = require("../domain/character-pack.cjs");
 const { TaskNoticePolicy } = require("../domain/task-notice-policy.cjs");
 const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
+const { AISentinel } = require("../domain/ai-sentinel.cjs");
 
 const dataDir = process.argv.find((a) => a.startsWith("--data-dir="))?.slice(11) || path.join(os.homedir(), ".antigravity-cat-widget");
 app.setPath("userData", path.join(dataDir, "runtime"));
@@ -78,7 +79,10 @@ if (!app.requestSingleInstanceLock()) {
   }
 
   const companion = new AICompanion({
-    budgetPath: path.join(dataDir, "ai-budget.json"),
+    sentinel: new AISentinel({
+      budgetPath: path.join(dataDir, "ai-budget.json"),
+      cooldownPath: path.join(dataDir, "ai-sentinel-state.json"),
+    }),
     captureScreenFn: captureOneShotScreen,
   });
 

@@ -17,13 +17,56 @@ function parseMoodReply(rawText) {
   return { text: cleaned || "喵？刚才信号飘走啦，再叫我一次试试~", mood };
 }
 
-function classifyHttpError(status, provider, bodyText = "") {
+function parseRetryAfterMs(bodyText = "", headers = null) {
+  const headerVal = headers?.get?.("retry-after");
+  if (headerVal && /^\d+(?:\.\d+)?$/.test(headerVal.trim())) {
+    return Math.round(Number(headerVal.trim()) * 1000);
+  }
+  const delayMatch = String(bodyText || "").match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (delayMatch) return Math.round(Number(delayMatch[1]) * 1000);
+  const textMatch = String(bodyText || "").match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+  if (textMatch) {
+    const h = Number(textMatch[1] || 0);
+    const m = Number(textMatch[2] || 0);
+    const s = Number(textMatch[3] || 0);
+    return Math.round((h * 3600 + m * 60 + s) * 1000);
+  }
+  return null;
+}
+
+function formatRetryDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const totalMin = Math.ceil(ms / 60000);
+  if (totalMin < 2) return `约 ${Math.max(1, Math.ceil(ms / 1000))} 秒后恢复`;
+  if (totalMin < 60) return `约 ${totalMin} 分钟后恢复`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins ? `约 ${hours} 小时 ${mins} 分钟后恢复` : `约 ${hours} 小时后恢复`;
+}
+
+function classifyHttpError(status, provider, bodyText = "", headers = null) {
   if (status === 401 || status === 403) return `${provider} 认证失败，请检查 API Key 或权限 (${status})`;
   if (status === 404) return `${provider} 模型或接口地址不存在 (404)`;
-  if (status === 429) return `${provider} 请求触发速率限制 (429)，稍后再试`;
+  if (status === 429) {
+    const retryMs = parseRetryAfterMs(bodyText, headers);
+    const waitHint = formatRetryDuration(retryMs);
+    const isDailyFreeTier = /FreeTier|RequestsPerDay|daily|current quota/i.test(String(bodyText || ""));
+    if (isDailyFreeTier) {
+      return `${provider} 今日免费配额已达上限 (429${waitHint ? "，" + waitHint : ""})`;
+    }
+    return `${provider} 请求触发速率限制 (429${waitHint ? "，" + waitHint : "，请稍后再试"})`;
+  }
   if (status === 502 || status === 503 || status === 504) return `${provider} 服务端暂时繁忙 (${status})，请稍后再试`;
   const detail = String(bodyText || "").replace(/\s+/g, " ").slice(0, 80);
   return `${provider} 请求失败 (${status})${detail ? ": " + detail : ""}`;
+}
+
+function createHttpError(status, provider, bodyText = "", headers = null) {
+  const err = new Error(classifyHttpError(status, provider, bodyText, headers));
+  err.status = status;
+  const retryMs = parseRetryAfterMs(bodyText, headers);
+  if (retryMs) err.retryAfterMs = retryMs;
+  return err;
 }
 
 function resolveDefaultFetch() {
@@ -49,6 +92,7 @@ async function callGeminiAIStudio({
   imageMimeType = "image/jpeg",
   fetchFn = resolveDefaultFetch(),
   timeoutMs,
+  maxRetries = 1,
 }) {
   if (!apiKey) throw new Error("请先在设置中填写 Google AI Studio API Key");
   const modelId = String(model || "gemini-4-hydrogen").trim().replace(/^models\//i, "") || "gemini-4-hydrogen";
@@ -74,14 +118,15 @@ async function callGeminiAIStudio({
     generationConfig.thinkingConfig = { thinkingLevel: "LOW" };
   }
 
-  const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 30000);
+  const defaultTimeout = isG4 ? (imageBase64 ? 60000 : 45000) : (imageBase64 ? 45000 : 30000);
+  const effectiveTimeout = timeoutMs ?? defaultTimeout;
   const payloadStr = JSON.stringify({
     systemInstruction: { parts: [{ text: DEFAULT_SYSTEM_PROMPT }] },
     contents,
     generationConfig,
   });
 
-  const maxAttempts = 2;
+  const maxAttempts = Math.max(1, 1 + Math.max(0, Number(maxRetries) || 0));
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), effectiveTimeout);
@@ -102,7 +147,7 @@ async function callGeminiAIStudio({
           await new Promise((r) => setTimeout(r, 900));
           continue;
         }
-        throw new Error(classifyHttpError(res.status, "AI Studio", errBody));
+        throw createHttpError(res.status, "AI Studio", errBody, res.headers);
       }
       const json = await res.json();
       const parts = json?.candidates?.[0]?.content?.parts || [];
@@ -220,7 +265,7 @@ async function callOpenAICompatible({
     });
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw new Error(classifyHttpError(res.status, "OpenAI 兼容接口", errBody));
+      throw createHttpError(res.status, "OpenAI 兼容接口", errBody, res.headers);
     }
     const json = await res.json();
     const raw = json?.choices?.[0]?.message?.content || "";

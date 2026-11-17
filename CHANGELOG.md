@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.3.3 · 静默哨兵失败隔离与 429 冷却持久化 · 实装全新风扬捕星版《极夜蓝灰》壁纸 / 2026-11-17
+
+- **修复未发消息也弹出 AI 失败提示及后台偷跑配额**：
+  - [ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)：后台主动哨兵（`task-complete` / `task-error` / `quota-low`）失败时彻底保持静默，不再写入用户可见的 `lastError`，且仅发起单次轻请求（`maxRetries: 0`）。
+  - [ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs) 与 [index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)：新增仅保存时间戳的 [ai-sentinel-state.json](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)（`cooldownPath`），重启后继续保留主动搭话冷却与 `429` 自动退避窗口（不再每重启一次就重置冷却），同时保持 `ai-budget.json` 仅记录 `{ date, callsUsed }`。
+  - [ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)：精确解析 Google AI Studio `429 RetryInfo.retryDelay` / Free Tier 每日 20 次配额提示并自动触发哨兵退避；为 `gemini-4-*` 截图看屏请求放宽至 `60s` 超时。
+- **更新《极夜蓝灰》默认壁纸为候选 3（极夜露台 · 风扬捕星）**：替换 [wallpaper.png](Antigravity-Dream-Skin/assets/wallpapers/polar-terminal/wallpaper.png) 与 [manifest.json](Antigravity-Dream-Skin/assets/wallpapers/polar-terminal/manifest.json)（`1672×941` PNG + 新 SHA-256），采用完全独立于琥珀壁纸的站姿迎风伸手接星光构图。
+
 ## 1.3.2 · 修复 Gemini 4 超时与代理链路 · 重绘升级《极夜蓝灰》壁纸 / 2026-11-17
 
 - **彻底解决 `AI Studio 请求超时` 问题**：[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs) 优先选用 Electron 原生 Chromium `net.fetch`（原生自动继承 Windows 系统代理 `127.0.0.1:7891`），将 `gemini-4-*` 请求超时从 `18s` 放宽至 `45s`（匹配实测 11–21s 思考+看屏往返），并为上游偶发 `502/503/504` 增加 1 次静默短间隔重试。

@@ -20,10 +20,36 @@ function isWithinQuietHours(hour, startHour, endHour) {
 class AISentinel {
   constructor(options = {}) {
     this.budgetPath = options.budgetPath || null;
+    this.cooldownPath = options.cooldownPath || null;
     this.now = options.now || Date.now;
     this.lastCallAt = 0;
+    this.backoffUntil = 0;
     this.lastEventAt = new Map();
     this.budget = this.loadBudget();
+    this.loadState();
+  }
+
+  loadState() {
+    if (!this.cooldownPath) return;
+    const stored = readJson(this.cooldownPath, null);
+    if (!stored || typeof stored !== "object") return;
+    if (Number.isFinite(stored.lastCallAt) && stored.lastCallAt > 0) this.lastCallAt = stored.lastCallAt;
+    if (Number.isFinite(stored.backoffUntil) && stored.backoffUntil > 0) this.backoffUntil = stored.backoffUntil;
+    if (stored.lastEventAt && typeof stored.lastEventAt === "object") {
+      for (const [k, v] of Object.entries(stored.lastEventAt)) {
+        if (typeof k === "string" && Number.isFinite(v) && v > 0) this.lastEventAt.set(k, v);
+      }
+    }
+  }
+
+  saveState() {
+    if (!this.cooldownPath) return;
+    // Stores only numeric epoch timestamps for proactive cooldown/backoff; never stores prompts or transcripts.
+    writeJson(this.cooldownPath, {
+      lastCallAt: this.lastCallAt,
+      backoffUntil: this.backoffUntil,
+      lastEventAt: Object.fromEntries(this.lastEventAt),
+    });
   }
 
   loadBudget() {
@@ -66,7 +92,15 @@ class AISentinel {
     b.callsUsed += 1;
     this.lastCallAt = this.now();
     this.saveBudget();
+    this.saveState();
     return { ...b };
+  }
+
+  applyBackoff(durationMs = 30 * 60000) {
+    const clamped = Math.max(60000, Math.min(24 * 3600000, Number(durationMs) || 30 * 60000));
+    this.backoffUntil = Math.max(this.backoffUntil, this.now() + clamped);
+    this.saveState();
+    return this.backoffUntil;
   }
 
   canManualChat(settings = {}) {
@@ -95,6 +129,9 @@ class AISentinel {
     if (isWithinQuietHours(hour, settings.aiQuietStartHour, settings.aiQuietEndHour)) {
       return { trigger: false, reason: "quiet-hours" };
     }
+    if (this.backoffUntil > nowMs) {
+      return { trigger: false, reason: "rate-limit-backoff", retryAt: this.backoffUntil };
+    }
 
     const dailyMax = typeof settings.aiDailyMaxCalls === "number" ? settings.aiDailyMaxCalls : 40;
     const stats = this.getStats(dailyMax);
@@ -117,6 +154,7 @@ class AISentinel {
 
   markProactiveEvent(eventKind) {
     this.lastEventAt.set(eventKind, this.now());
+    this.saveState();
   }
 }
 

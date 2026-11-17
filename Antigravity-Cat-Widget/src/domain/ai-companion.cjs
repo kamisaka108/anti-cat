@@ -59,11 +59,12 @@ class AICompanion {
     }
 
     this.busy = true;
-    this.lastError = null;
+    const isManual = trigger === "manual";
+    if (isManual) this.lastError = null;
     try {
       const screenMeta = settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
       let imagePayload = null;
-      if (withScreenshot && trigger === "manual" && typeof this.captureScreenFn === "function") {
+      if (withScreenshot && isManual && typeof this.captureScreenFn === "function") {
         imagePayload = await this.captureScreenFn().catch(() => null);
       }
 
@@ -76,7 +77,7 @@ class AICompanion {
       });
 
       this.sentinel.recordCall();
-      if (trigger !== "manual") this.sentinel.markProactiveEvent(trigger);
+      if (!isManual) this.sentinel.markProactiveEvent(trigger);
 
       const reply = await this.generateFn({
         provider: settings.aiProvider,
@@ -87,10 +88,12 @@ class AICompanion {
         history: this.history,
         imageBase64: imagePayload?.base64 || null,
         imageMimeType: imagePayload?.mimeType || "image/jpeg",
+        maxRetries: isManual ? 1 : 0,
       });
 
       if (userQuestion) this.pushHistory("user", userQuestion);
       this.pushHistory("assistant", reply.text);
+      this.lastError = null;
       this.lastReply = {
         text: reply.text,
         mood: reply.mood,
@@ -100,8 +103,13 @@ class AICompanion {
       };
       return { ok: true, reply: this.lastReply, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
     } catch (error) {
-      this.lastError = error.message || "请求未成功";
-      return { ok: false, error: this.lastError, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
+      const message = error.message || "请求未成功";
+      if (error.status === 429 || /\(429/.test(message)) {
+        this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
+      }
+      // Keep background proactive failures silent so they never hijack the manual chat bubble.
+      if (isManual) this.lastError = message;
+      return { ok: false, error: message, silent: !isManual, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
     } finally {
       this.busy = false;
     }

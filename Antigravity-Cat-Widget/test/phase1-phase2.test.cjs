@@ -334,6 +334,60 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   assert.equal(sm.get("aiModel"), "gemini-4-hydrogen");
 });
 
+test("Silent proactive failures do not pollute lastError and 429 cooldown/backoff persists across restarts", async () => {
+  let fakeNow = new Date("2026-11-17T12:00:00").getTime();
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, "ai-budget.json");
+  const cooldownPath = path.join(dir, "ai-sentinel-state.json");
+
+  const sentinelA = new AISentinel({ budgetPath, cooldownPath, now: () => fakeNow });
+  const receivedOpts = [];
+  const companion = new AICompanion({
+    sentinel: sentinelA,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    generateFn: async (opts) => {
+      receivedOpts.push({ maxRetries: opts.maxRetries });
+      return generatePetReply({
+        ...opts,
+        apiKey: "AIzaFakeKeyForTest",
+        fetchFn: async () => ({
+          ok: false,
+          status: 429,
+          headers: new Headers(),
+          text: async () => JSON.stringify({
+            error: {
+              code: 429,
+              message: "Quota exceeded for GenerateRequestsPerDayPerProjectPerModel-FreeTier, limit: 20",
+              status: "RESOURCE_EXHAUSTED",
+              details: [{ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "3600s" }],
+            },
+          }),
+        }),
+      });
+    },
+  });
+
+  const cfg = { aiEnabled: true, aiProvider: "gemini-ai-studio", aiModel: "gemini-4-hydrogen", aiApiKey: "AIzaFakeKeyForTest", aiProactiveOn: true, aiCooldownMinutes: 8, aiDailyMaxCalls: 40 };
+  const proactiveFail = await companion.runQuery({ settings: cfg, trigger: "task-complete" });
+  assert.equal(proactiveFail.ok, false);
+  assert.equal(proactiveFail.silent, true);
+  assert.equal(receivedOpts[0].maxRetries, 0);
+  assert.equal(companion.getState(cfg).lastError, null);
+  assert(proactiveFail.error.includes("今日免费配额已达上限") && proactiveFail.error.includes("1 小时"));
+
+  // Simulated restart: cooldown + 429 backoff survive in ai-sentinel-state.json while ai-budget.json stays strictly {date, callsUsed}.
+  const sentinelB = new AISentinel({ budgetPath, cooldownPath, now: () => fakeNow + 10 * 60000 });
+  assert.equal(sentinelB.evaluateProactive({ settings: cfg, eventKind: "task-error" }).reason, "rate-limit-backoff");
+  const budgetJson = JSON.parse(fs.readFileSync(budgetPath, "utf8"));
+  assert.deepEqual(Object.keys(budgetJson).sort(), ["callsUsed", "date"]);
+
+  // Manual trigger still writes lastError when it fails.
+  const manualFail = await companion.runQuery({ settings: cfg, trigger: "manual", userQuestion: "测试手动问句" });
+  assert.equal(manualFail.ok, false);
+  assert.equal(receivedOpts[1].maxRetries, 1);
+  assert.equal(companion.getState(cfg).lastError, manualFail.error);
+});
+
 test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget assets safely on localhost", async () => {
   const rootDir = path.resolve(__dirname, "../..");
   assert.equal(resolveSafeStaticPath("/../etc/passwd", rootDir), null);
