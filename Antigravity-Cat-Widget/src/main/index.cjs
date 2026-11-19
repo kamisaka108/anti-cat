@@ -13,6 +13,8 @@ const { TaskNoticePolicy } = require("../domain/task-notice-policy.cjs");
 const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
 const { AISentinel, AwayTracker } = require("../domain/ai-sentinel.cjs");
+const { AIMemoryStore, CareMonitor } = require("../domain/ai-memory.cjs");
+const { AwayPatrolController, STEP_INTERVAL_MS } = require("../domain/away-patrol.cjs");
 
 const dataDir = process.argv.find((a) => a.startsWith("--data-dir="))?.slice(11) || path.join(os.homedir(), ".antigravity-cat-widget");
 app.setPath("userData", path.join(dataDir, "runtime"));
@@ -68,11 +70,14 @@ if (!app.requestSingleInstanceLock()) {
   const audio = new AudioManager();
   const pack = new CharacterPack();
 
+  const memoryStore = new AIMemoryStore({ filePath: path.join(dataDir, "ai-memory.json") });
+  const careMonitor = new CareMonitor({ lastWorkBreakAt: memoryStore.data.lastWorkBreakAt });
   const companion = new AICompanion({
     sentinel: new AISentinel({
       budgetPath: path.join(dataDir, "ai-budget.json"),
       cooldownPath: path.join(dataDir, "ai-sentinel-state.json"),
     }),
+    memoryStore,
   });
 
   const actionMenuTemplate = pack.listCategories().map((group) => ({
@@ -106,6 +111,7 @@ if (!app.requestSingleInstanceLock()) {
       persistentState: sm.persistentState,
       recentWork: adapter.lastActivity,
       aiState: companion.getState(s),
+      patrol: patrol.getSnapshotPatrol(),
       dialogue: dialogue.lines,
       settings: s,
       displayScale: effectiveScale,
@@ -113,6 +119,7 @@ if (!app.requestSingleInstanceLock()) {
       visibility: {
         supported: process.platform === "win32",
         foreground: foreground.state.kind,
+        hostFocused: foreground.state.hostFocused !== false,
         nativeAttached: foreground.state.attached === true,
         withinHost: !!hostArea,
       },
@@ -129,12 +136,164 @@ if (!app.requestSingleInstanceLock()) {
   };
   const publish = () => send("widget:snapshot", snapshot());
 
+  let careTimer = null;
   const awayTracker = new AwayTracker({ thresholdMs: 3 * 60000 });
+  const patrol = new AwayPatrolController();
+  let patrolTriggerTimer = null;
+  let patrolStepTimer = null;
   let awayReturnTimer = null;
   let awaySampleTimer = null;
   let awayDeepSampleTimer = null;
+  let lastAwayMetaSampleAt = 0;
+
+  function clearPatrolTimers() {
+    clearTimeout(patrolTriggerTimer);
+    patrolTriggerTimer = null;
+    clearInterval(patrolStepTimer);
+    patrolStepTimer = null;
+  }
+
+  function canRunAwayPatrol() {
+    const s = settings.getAll();
+    return Boolean(
+      s.awayPatrolOn !== false &&
+      s.easterEggs !== false &&
+      !s.reducedMotion &&
+      ["idle", "offline", "warning"].includes(sm.persistentState) &&
+      !drag &&
+      win &&
+      !win.isDestroyed()
+    );
+  }
+
+  function captureCurrentAnchor() {
+    if (!win || win.isDestroyed()) return null;
+    const size = displayScale || settings.get("scale");
+    const dim = bounds(size);
+    const old = { ...win.getBounds(), ...dim };
+    const area = hostArea || screen.getDisplayMatching(old).workArea;
+    const visualX = old.x + (old.width - size) / 2 + artShift;
+    return { area, size, dim, visualX, y: old.y, height: dim.height, dockSide, facing };
+  }
+
+  function applyPatrolVisualPosition(visualX, y, area, nextFacing) {
+    if (!win || win.isDestroyed() || !area) return;
+    const size = displayScale || settings.get("scale");
+    const dim = bounds(size);
+    const placement = characterPlacement(area, size, dim, visualX, y);
+    win.setBounds(placement.bounds);
+    artShift = placement.artShift;
+    dockSide = "";
+    if (nextFacing) facing = nextFacing;
+  }
+
+  function restoreFromPatrol() {
+    clearInterval(patrolStepTimer);
+    patrolStepTimer = null;
+    const anchor = patrol.homeAnchor;
+    patrol.reset();
+    if (!win || win.isDestroyed()) return;
+    if (settings.get("hostWindowOnly")) {
+      syncVisibility();
+    } else if (anchor?.area) {
+      const size = displayScale || settings.get("scale");
+      const dim = bounds(size);
+      const placement = characterPlacement(anchor.area, size, dim, anchor.visualX, anchor.y);
+      win.setBounds(placement.bounds);
+      artShift = placement.artShift;
+      dockSide = anchor.dockSide || "";
+      facing = anchor.facing || facing;
+    }
+    publish();
+  }
+
+  function ensurePatrolStepTimer() {
+    if (!patrol.needsStepTimer()) {
+      clearInterval(patrolStepTimer);
+      patrolStepTimer = null;
+      return;
+    }
+    if (patrolStepTimer) return;
+    patrolStepTimer = setInterval(() => {
+      if (!canRunAwayPatrol() || !patrol.needsStepTimer()) {
+        clearInterval(patrolStepTimer);
+        patrolStepTimer = null;
+        if (!canRunAwayPatrol() && patrol.isActive()) restoreFromPatrol();
+        return;
+      }
+      if (settings.get("hostWindowOnly") && (!hostArea || !win.isVisible())) {
+        clearInterval(patrolStepTimer);
+        patrolStepTimer = null;
+        return;
+      }
+      const step = patrol.tick({ returnMode: settings.get("awayPatrolReturnMode") || "auto" });
+      if (step.waiting) return;
+      if (step.arrivedHome) {
+        clearInterval(patrolStepTimer);
+        patrolStepTimer = null;
+        restoreFromPatrol();
+        return;
+      }
+      const curArea = hostArea || patrol.homeAnchor?.area || screen.getDisplayMatching(win.getBounds()).workArea;
+      if (Number.isFinite(step.visualX) && curArea) {
+        const curY = Number.isFinite(step.y) ? step.y : win.getBounds().y;
+        applyPatrolVisualPosition(step.visualX, curY, curArea, step.facing);
+        if (step.phaseChanged) {
+          publish();
+        } else {
+          send("widget:patrol-pose", { artShift, facing, patrol: patrol.getSnapshotPatrol() });
+        }
+      } else if (step.phaseChanged || step.action) {
+        publish();
+      }
+      if (step.stopTimer) {
+        clearInterval(patrolStepTimer);
+        patrolStepTimer = null;
+      }
+    }, STEP_INTERVAL_MS);
+    patrolStepTimer.unref?.();
+  }
+
+  function scheduleAwayPatrol(startAnchor) {
+    clearTimeout(patrolTriggerTimer);
+    patrolTriggerTimer = null;
+    if (!canRunAwayPatrol() || !startAnchor || patrol.isActive() || patrol.hiddenSnapPending) return;
+    patrolTriggerTimer = setTimeout(() => {
+      patrolTriggerTimer = null;
+      if (awayTracker.awayStartedAt === null || !canRunAwayPatrol() || patrol.isActive()) return;
+      if (!win.isVisible()) {
+        patrol.markHiddenAwayReady(startAnchor);
+        return;
+      }
+      const curAnchor = captureCurrentAnchor() || startAnchor;
+      const started = patrol.startVisiblePatrol({
+        area: curAnchor.area,
+        size: curAnchor.size,
+        homeAnchor: curAnchor,
+      });
+      if (started) {
+        publish();
+        ensurePatrolStepTimer();
+      }
+    }, patrol.nextTriggerDelayMs());
+    patrolTriggerTimer.unref?.();
+  }
+
+  function shouldTrackForeground() {
+    const s = settings.getAll();
+    return Boolean(s.hostWindowOnly || (s.aiEnabled && s.aiProactiveOn));
+  }
+
+  function syncForegroundMonitor() {
+    if (shouldTrackForeground()) {
+      foreground.start(settings.get("hostWindowOnly") ? win?.getNativeWindowHandle() : null);
+    } else {
+      foreground.stop();
+    }
+  }
 
   function clearAwayTimers() {
+    clearPatrolTimers();
     clearTimeout(awayReturnTimer);
     awayReturnTimer = null;
     clearTimeout(awaySampleTimer);
@@ -143,15 +302,39 @@ if (!app.requestSingleInstanceLock()) {
     awayDeepSampleTimer = null;
   }
 
+  function triggerAppSwitchReaction(tease) {
+    if (!tease) return;
+    if (settings.get("easterEggs") !== false && win && !win.isDestroyed() && win.isVisible() && careMonitor.shouldPlayLocalAction()) {
+      const resolved =
+        pack.resolveDesktopEventAction(`app-${tease.appKind}`) ||
+        (tease.appKind === "media" && pack.getAction("大口吃零食") ? { actionId: "大口吃零食" } : null);
+      if (resolved?.actionId) {
+        send("widget:action", { actionId: resolved.actionId, priority: "desktop", withAudio: false });
+      }
+    }
+    maybeTriggerProactiveAI("app-switch-tease", null, tease).catch(() => {});
+  }
+
   function sampleAwayContextOnce() {
     if (awayTracker.awayStartedAt === null || settings.get("aiScreenMetaOn") === false) return;
-    companion.screenSense.readActiveWindow().then((meta) => awayTracker.recordAwayMeta(meta)).catch(() => {});
+    lastAwayMetaSampleAt = Date.now();
+    companion.screenSense
+      .readActiveWindow()
+      .then((meta) => {
+        awayTracker.recordAwayMeta(meta);
+        const teaseRes = careMonitor.observeForeground(foreground.state, meta, {
+          hostWindowOnly: settings.get("hostWindowOnly"),
+        });
+        if (teaseRes?.tease) triggerAppSwitchReaction(teaseRes.tease);
+      })
+      .catch(() => {});
   }
 
   function handleAwayStateChange(state) {
-    if (!settings.get("hostWindowOnly")) {
+    if (!shouldTrackForeground()) {
       clearAwayTimers();
       awayTracker.reset();
+      if (patrol.isActive() || patrol.hiddenSnapPending) restoreFromPatrol();
       return;
     }
     const transition = awayTracker.observe(state);
@@ -160,30 +343,58 @@ if (!app.requestSingleInstanceLock()) {
       awayReturnTimer = null;
       clearTimeout(awaySampleTimer);
       clearTimeout(awayDeepSampleTimer);
-      awaySampleTimer = setTimeout(sampleAwayContextOnce, 15000);
+      awaySampleTimer = setTimeout(sampleAwayContextOnce, 3000);
       awaySampleTimer.unref?.();
-      awayDeepSampleTimer = setTimeout(sampleAwayContextOnce, 75000);
+      awayDeepSampleTimer = setTimeout(sampleAwayContextOnce, 50000);
       awayDeepSampleTimer.unref?.();
-    } else if (transition === "active" && awayTracker.awayStartedAt !== null && !awayReturnTimer) {
-      awayReturnTimer = setTimeout(() => {
+      scheduleAwayPatrol(captureCurrentAnchor());
+    } else if (transition === "away") {
+      if (awayReturnTimer) {
+        clearTimeout(awayReturnTimer);
         awayReturnTimer = null;
-        clearTimeout(awaySampleTimer);
-        awaySampleTimer = null;
-        clearTimeout(awayDeepSampleTimer);
-        awayDeepSampleTimer = null;
-        const returned = awayTracker.consumeEligibleReturn();
-        if (returned) {
-          maybeTriggerProactiveAI("away-nudge", returned).catch(() => {});
-        }
-      }, 900);
-      awayReturnTimer.unref?.();
-    } else if (transition === "away" && awayReturnTimer) {
-      clearTimeout(awayReturnTimer);
-      awayReturnTimer = null;
+      }
+      if (Date.now() - lastAwayMetaSampleAt >= 20000) {
+        sampleAwayContextOnce();
+      }
+    } else if (transition === "active") {
+      clearTimeout(patrolTriggerTimer);
+      patrolTriggerTimer = null;
+      careMonitor.observeForeground(state, null, { hostWindowOnly: settings.get("hostWindowOnly") });
+      if (awayTracker.awayStartedAt !== null && !awayReturnTimer) {
+        awayReturnTimer = setTimeout(() => {
+          awayReturnTimer = null;
+          clearTimeout(awaySampleTimer);
+          awaySampleTimer = null;
+          clearTimeout(awayDeepSampleTimer);
+          awayDeepSampleTimer = null;
+          const returned = awayTracker.consumeEligibleReturn();
+          const teaseRes = careMonitor.observeForeground(foreground.state, null, {
+            hostWindowOnly: settings.get("hostWindowOnly"),
+            awayReturn: returned,
+          });
+          if (patrol.isActive() && ["wandering", "mischief"].includes(patrol.phase)) {
+            const retPatrol = patrol.onUserReturned({
+              area: hostArea || patrol.homeAnchor?.area,
+              size: displayScale || settings.get("scale"),
+            });
+            if (retPatrol) {
+              if (retPatrol.facing) facing = retPatrol.facing;
+              publish();
+              ensurePatrolStepTimer();
+            }
+          }
+          if (returned) {
+            maybeTriggerProactiveAI("away-nudge", returned).catch(() => {});
+          } else if (teaseRes?.tease) {
+            triggerAppSwitchReaction(teaseRes.tease);
+          }
+        }, 350);
+        awayReturnTimer.unref?.();
+      }
     }
   }
 
-  async function maybeTriggerProactiveAI(triggerKind, awayInfo = null) {
+  async function maybeTriggerProactiveAI(triggerKind, awayInfo = null, careInfo = null) {
     const s = settings.getAll();
     if (!s.aiEnabled || !s.aiProactiveOn) return;
     const res = await companion.runQuery({
@@ -192,8 +403,10 @@ if (!app.requestSingleInstanceLock()) {
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
       awayInfo,
+      careInfo,
     });
     if (res?.ok && res.reply) {
+      if (triggerKind === "work-break-care") careMonitor.markWorkBreakHandled();
       send("widget:ai-reply", res.reply);
       if (win && !win.isDestroyed() && win.isVisible()) win.webContents.invalidate();
       publish();
@@ -280,16 +493,50 @@ if (!app.requestSingleInstanceLock()) {
     displayScale = placement.scale;
     artShift = placement.artShift;
     dockSide = Math.abs(placement.visualX - hostArea.x) < 2 ? "left" : Math.abs(placement.visualX + displayScale - hostArea.x - hostArea.width) < 2 ? "right" : "";
-    facing = placement.visualX + displayScale / 2 < hostArea.x + hostArea.width / 2 ? "left" : "right";
+    facing = patrol.isActive() && patrol.currentFacing
+      ? patrol.currentFacing
+      : (placement.visualX + displayScale / 2 < hostArea.x + hostArea.width / 2 ? "left" : "right");
+
+    let effectivePlacement = placement;
+    if (patrol.hiddenSnapPending && canRunAwayPatrol()) {
+      patrol.homeAnchor = {
+        ...patrol.homeAnchor,
+        area: hostArea,
+        size: displayScale,
+        y: placement.bounds.y,
+        visualX: placement.visualX,
+      };
+      const snapped = patrol.onUserReturned({ area: hostArea, size: displayScale });
+      if (snapped) {
+        effectivePlacement = {
+          scale: displayScale,
+          ...characterPlacement(hostArea, displayScale, bounds(displayScale), snapped.visualX, placement.bounds.y),
+        };
+        artShift = effectivePlacement.artShift;
+        dockSide = "";
+        facing = snapped.facing;
+        ensurePatrolStepTimer();
+      }
+    } else if (patrol.isActive() && patrol.currentVisualX !== null) {
+      effectivePlacement = {
+        scale: displayScale,
+        ...characterPlacement(hostArea, displayScale, bounds(displayScale), patrol.currentVisualX, placement.bounds.y),
+      };
+      artShift = effectivePlacement.artShift;
+      dockSide = "";
+      if (patrol.currentFacing) facing = patrol.currentFacing;
+      if (patrol.needsStepTimer() && !patrolStepTimer) ensurePatrolStepTimer();
+    }
+
     const nextLayout = JSON.stringify([state.hostId, state.restoreGeneration, displayScale, hostArea.width, hostArea.height, settings.get("hostOffsetX"), settings.get("hostOffsetY"), settings.get("hostDock")]);
-    const nativeTranslation = state.nativeFollowing && previousArea && hostLayout === nextLayout;
+    const nativeTranslation = !patrol.isActive() && state.nativeFollowing && previousArea && hostLayout === nextLayout;
     const layoutChanged = hostLayout !== nextLayout;
     hostLayout = nextLayout;
 
     if (!nativeTranslation) {
       const old = win.getBounds();
-      if (Object.keys(placement.bounds).some((key) => Math.abs(old[key] - placement.bounds[key]) > 2)) {
-        win.setBounds(placement.bounds);
+      if (Object.keys(effectivePlacement.bounds).some((key) => Math.abs(old[key] - effectivePlacement.bounds[key]) > 2)) {
+        win.setBounds(effectivePlacement.bounds);
       }
     }
 
@@ -309,7 +556,7 @@ if (!app.requestSingleInstanceLock()) {
 
   function show() {
     if (!win || win.isDestroyed()) createWindow();
-    if (settings.get("hostWindowOnly")) foreground.start(win.getNativeWindowHandle());
+    syncForegroundMonitor();
     if (!settings.get("hostWindowOnly") && !win.isVisible()) win.showInactive();
     syncVisibility();
     win.setIgnoreMouseEvents(settings.get("clickThrough"), { forward: true });
@@ -337,6 +584,8 @@ if (!app.requestSingleInstanceLock()) {
       "manualArgonPercent",
       "hostWindowOnly",
       "easterEggs",
+      "awayPatrolOn",
+      "awayPatrolReturnMode",
       "idleRotationOn",
       "idleFrequency",
       "workRotationOn",
@@ -351,6 +600,7 @@ if (!app.requestSingleInstanceLock()) {
       "aiPersonaPrompt",
       "aiProactiveOn",
       "aiScreenMetaOn",
+      "aiMemoryOn",
       "aiCooldownMinutes",
       "aiDailyMaxCalls",
       "aiQuietStartHour",
@@ -367,8 +617,10 @@ if (!app.requestSingleInstanceLock()) {
       settings.update({ bubblePage: "quota" });
     }
     syncQuotaState();
-    if (settings.get("hostWindowOnly")) foreground.start(win?.getNativeWindowHandle());
-    else foreground.stop();
+    syncForegroundMonitor();
+    if ((!canRunAwayPatrol() || settings.get("hostWindowOnly") !== oldHostOnly) && (patrol.isActive() || patrol.hiddenSnapPending)) {
+      restoreFromPatrol();
+    }
 
     if (win) {
       if (!settings.get("hostWindowOnly") && (settings.get("scale") !== oldScale || oldHostOnly)) {
@@ -413,6 +665,8 @@ if (!app.requestSingleInstanceLock()) {
   }
 
   function reset() {
+    clearPatrolTimers();
+    patrol.reset();
     if (settings.get("hostWindowOnly")) {
       settings.update({ hostOffsetX: 18, hostOffsetY: 18, hostDock: "" });
       syncVisibility();
@@ -546,6 +800,12 @@ if (!app.requestSingleInstanceLock()) {
     publish();
     return res;
   });
+  ipcMain.handle("widget:ai-memory-clear", (e) => {
+    if (!trusted(e)) return null;
+    companion.clearMemory();
+    publish();
+    return companion.getState(settings.getAll());
+  });
 
   ipcMain.on("widget:play-action", (e, actionId) => {
     if (trusted(e) && pack.getAction(actionId)) send("widget:action", { actionId, force: true });
@@ -592,6 +852,8 @@ if (!app.requestSingleInstanceLock()) {
 
   function dock(side) {
     if (!win) return;
+    clearPatrolTimers();
+    patrol.reset();
     if (settings.get("hostWindowOnly")) syncVisibility();
     const size = displayScale || settings.get("scale");
     const b = { ...win.getBounds(), ...bounds(size) };
@@ -615,6 +877,7 @@ if (!app.requestSingleInstanceLock()) {
         : null;
     if (!trusted(e) || !win) return { moved: false };
     if (action === "down") {
+      clearPatrolTimers();
       clearInterval(dragTimer);
       win.setIgnoreMouseEvents(false);
       const start = point || screen.getCursorScreenPoint();
@@ -637,6 +900,7 @@ if (!app.requestSingleInstanceLock()) {
       const moved = drag.moved;
       drag = null;
       if (moved) {
+        patrol.reset();
         const size = displayScale || settings.get("scale");
         const old = { ...win.getBounds(), ...bounds(size) };
         const area = hostArea || screen.getDisplayMatching(old).workArea;
@@ -657,6 +921,8 @@ if (!app.requestSingleInstanceLock()) {
         } else {
           settings.update({ x: placement.bounds.x, y: placement.bounds.y });
         }
+      } else if (patrol.needsStepTimer()) {
+        ensurePatrolStepTimer();
       }
       sm.handlePointerUp();
       return { moved };
@@ -669,13 +935,24 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on("widget:hit", (e, interactive) => {
     if (trusted(e) && win && !drag) win.setIgnoreMouseEvents(settings.get("clickThrough") || interactive !== true, { forward: true });
   });
+  ipcMain.on("widget:focus", (e) => {
+    if (trusted(e) && win && !win.isDestroyed()) win.focus();
+  });
   ipcMain.handle("widget:audio", (e, type) => (trusted(e) && ["press", "release"].includes(type) ? audio.getAudioFile(type) : null));
 
   quotaAdapter.on("change", () => {
     syncQuotaState();
     publish();
   });
-  sm.subscribe(publish);
+  sm.subscribe((_state, info) => {
+    if ((patrol.isActive() || patrol.hiddenSnapPending) && ["thinking", "error"].includes(info?.persistent)) {
+      clearTimeout(patrolTriggerTimer);
+      patrolTriggerTimer = null;
+      restoreFromPatrol();
+      return;
+    }
+    publish();
+  });
   foreground.on("change", () => {
     handleAwayStateChange(foreground.state);
     if (syncVisibility() !== false) publish();
@@ -790,18 +1067,33 @@ if (!app.requestSingleInstanceLock()) {
       apply({ clickThrough: false });
       recall();
     });
-    if (settings.get("hostWindowOnly")) foreground.start(win?.getNativeWindowHandle());
+    syncForegroundMonitor();
     audio.setEnabled(settings.get("sound"));
     audio.setVolume(settings.get("volume"));
     audio.setPreset(settings.get("soundSet"));
     adapter.start();
     quotaAdapter.start();
+    careTimer = setInterval(() => {
+      const s = settings.getAll();
+      if (!s.aiEnabled || !s.aiProactiveOn) return;
+      const st = foreground.state;
+      const activeInHost = (st.kind === "host" || st.kind === "self") && st.behindForeground !== true && st.hostFocused !== false;
+      const periodic = careMonitor.evaluatePeriodic({
+        activeInHost,
+        isVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
+        memoryStore,
+      });
+      if (periodic) {
+        maybeTriggerProactiveAI(periodic.eventKind, null, periodic.careInfo).catch(() => {});
+      }
+    }, 60000);
+    careTimer.unref?.();
     recoveryTimer = setInterval(() => {
       if (!win || win.isDestroyed()) {
         show();
         return;
       }
-      if (settings.get("hostWindowOnly")) foreground.start(win.getNativeWindowHandle());
+      syncForegroundMonitor();
     }, 2000);
     uptimeCheckTimer = setInterval(() => {
       const uptime = process.uptime();
@@ -878,6 +1170,8 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on("before-quit", () => {
     quitting = true;
+    clearInterval(careTimer);
+    clearAwayTimers();
     clearInterval(visualTimer);
     clearInterval(uptimeCheckTimer);
     clearInterval(recoveryTimer);

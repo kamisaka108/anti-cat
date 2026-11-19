@@ -10,8 +10,11 @@ const QuotaFreshness = require("../src/renderer/quota-freshness.js");
 const { TaskNoticePolicy } = require("../src/domain/task-notice-policy.cjs");
 const { TranscriptAdapter } = require("../src/adapters/transcript-adapter.cjs");
 const { SettingsManager } = require("../src/domain/settings.cjs");
-const { ScreenSense, sanitizeWindowTitle, classifyApp } = require("../src/adapters/screen-sense.cjs");
+const { ScreenSense, sanitizeWindowTitle, classifyApp, classifyContext } = require("../src/adapters/screen-sense.cjs");
 const { AISentinel, AwayTracker, buildCompactContext, isWithinQuietHours } = require("../src/domain/ai-sentinel.cjs");
+const { AIMemoryStore, CareMonitor, isLateNightHour, lateNightCycleKey } = require("../src/domain/ai-memory.cjs");
+const { InteractionMood } = require("../src/renderer/personality.js");
+const { AwayPatrolController, WALK_ACTION_ID, CAUGHT_ACTION_ID, MISCHIEF_ACTION_IDS } = require("../src/domain/away-patrol.cjs");
 const { generatePetReply, parseMoodReply } = require("../src/adapters/ai-provider.cjs");
 const { AICompanion } = require("../src/domain/ai-companion.cjs");
 const { createOverlayServer, resolveSafeStaticPath } = require("../../tools/live-overlay-server.cjs");
@@ -576,4 +579,363 @@ test("live-overlay-server serves obs/overlay.html and ../Antigravity-Cat-Widget 
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("ScreenSense classifies game/music apps and browser media titles cleanly", async () => {
+  assert.equal(classifyApp("steamwebhelper"), "game");
+  assert.equal(classifyApp("cloudmusic"), "music");
+  assert.equal(classifyContext("msedge", "哔哩哔哩 - 动画区"), "media");
+  assert.equal(classifyContext("chrome", "网易云音乐 - 每日推荐"), "music");
+  const sense = new ScreenSense({
+    allowNonWindowsForTest: true,
+    execFn: async () => JSON.stringify({ app: "msedge", title: "哔哩哔哩 - C:\\Users\\test\\secret.txt" }),
+  });
+  const meta = await sense.readActiveWindow();
+  assert.equal(meta.appKind, "browser");
+  assert.equal(meta.activityKind, "media");
+  assert(!meta.title.includes("Users"));
+});
+
+test("AIMemoryStore persists capped companion facts, hydrates history across restarts and clears cleanly", async () => {
+  let fakeNow = new Date("2026-11-18T14:00:00").getTime();
+  const dir = tmpDir();
+  const memPath = path.join(dir, "ai-memory.json");
+  const memA = new AIMemoryStore({ filePath: memPath, now: () => fakeNow });
+
+  const prompts = [];
+  const compA = new AICompanion({
+    sentinel: new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow }),
+    memoryStore: memA,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"anti-cat"}' }),
+    generateFn: async (opts) => {
+      prompts.push(opts.userText);
+      return { text: "记好啦船长，冰美式可别当水喝哦~", mood: "proud", model: opts.model };
+    },
+  });
+
+  const cfg = { aiEnabled: true, aiProvider: "ollama", aiModel: "qwen2.5:7b", aiMemoryOn: true, aiDailyMaxCalls: 40 };
+  const r1 = await compA.runQuery({
+    settings: cfg,
+    trigger: "manual",
+    userQuestion: "以后叫我船长，我喜欢喝冰美式，密钥AIzaDummyKey1234567890",
+    contextSummary: { userTopic: "完善小猫AI伴侣" },
+  });
+  assert.equal(r1.ok, true);
+  memA.recordAppHabit({ app: "msedge", activityKind: "media", title: "哔哩哔哩" });
+
+  // Simulate restart: new AIMemoryStore + new AICompanion hydrate prior context & facts without storing secrets.
+  const memB = new AIMemoryStore({ filePath: memPath, now: () => fakeNow + 60000 });
+  const digest = memB.formatDigest();
+  assert(digest.includes("船长"));
+  assert(digest.includes("冰美式"));
+  assert(digest.includes("完善小猫AI伴侣"));
+  assert(digest.includes("msedge"));
+  assert(!fs.readFileSync(memPath, "utf8").includes("AIzaDummyKey"));
+
+  let hydratedHistory = [];
+  const compB = new AICompanion({
+    sentinel: new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow + 60000 }),
+    memoryStore: memB,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"anti-cat"}' }),
+    generateFn: async (opts) => {
+      hydratedHistory = opts.history;
+      prompts.push(opts.userText);
+      return { text: "当然记得啦，笨蛋船长~", mood: "shy", model: opts.model };
+    },
+  });
+  assert.equal(compB.getState(cfg).historyCount, 2);
+  await compB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "你还记得我吗" });
+  assert.equal(hydratedHistory.length, 2);
+  assert(prompts[1].includes("陪伴记忆="));
+
+  compB.clearMemory();
+  assert.equal(compB.getState(cfg).historyCount, 0);
+  assert.equal(memB.formatDigest(), "");
+});
+
+test("CareMonitor and AISentinel handle late-night-care, work-break-care and Situation A/B app-switch-tease", async () => {
+  let fakeNow = new Date("2026-11-18T23:40:00").getTime();
+  assert.equal(isLateNightHour(new Date(fakeNow)), true);
+  const nightA = lateNightCycleKey(fakeNow);
+  const nightB = lateNightCycleKey(new Date("2026-11-19T00:15:00").getTime());
+  assert.equal(nightA, nightB);
+
+  const dir = tmpDir();
+  const mem = new AIMemoryStore({ filePath: path.join(dir, "m.json"), now: () => fakeNow });
+  const sentinel = new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow });
+  const care = new CareMonitor({ now: () => fakeNow });
+  const cfg = { aiEnabled: true, aiProvider: "ollama", aiModel: "qwen2.5:7b", aiProactiveOn: true, aiCooldownMinutes: 5, aiDailyMaxCalls: 40 };
+
+  care.observeForeground({ kind: "host", behindForeground: false }, null, { hostWindowOnly: true });
+  const lateEval = care.evaluatePeriodic({ activeInHost: true, isVisible: true, memoryStore: mem });
+  assert.equal(lateEval.eventKind, "late-night-care");
+
+  const comp = new AICompanion({
+    sentinel,
+    memoryStore: mem,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"code"}' }),
+    generateFn: async (opts) => ({ text: "快两点了还不睡，本喵替你关屏幕咯~", mood: "worry", model: opts.model }),
+  });
+  const lateRes = await comp.runQuery({ settings: cfg, trigger: lateEval.eventKind, careInfo: lateEval.careInfo });
+  assert.equal(lateRes.ok, true);
+  // Same overnight cycle at 00:15 must NOT trigger late-night-care again.
+  fakeNow = new Date("2026-11-19T00:15:00").getTime();
+  assert.equal(care.evaluatePeriodic({ activeInHost: true, isVisible: true, memoryStore: mem }), null);
+
+  // Continuous 55m focus in daytime triggers work-break-care once.
+  fakeNow = new Date("2026-11-19T10:00:00").getTime();
+  const dayCare = new CareMonitor({ now: () => fakeNow });
+  dayCare.observeForeground({ kind: "host", behindForeground: false });
+  fakeNow += 56 * 60000;
+  const breakEval = dayCare.evaluatePeriodic({ activeInHost: true, isVisible: true, memoryStore: mem });
+  assert.equal(breakEval.eventKind, "work-break-care");
+  dayCare.markWorkBreakHandled();
+  assert.equal(dayCare.evaluatePeriodic({ activeInHost: true, isVisible: true, memoryStore: mem }), null);
+
+  // Situation B: minimized/covered <3m visit to Bilibili in Edge returns app-switch-tease on return.
+  dayCare.observeForeground(
+    { kind: "other", behindForeground: true },
+    { app: "msedge", appKind: "browser", activityKind: "media", title: "哔哩哔哩" },
+    { hostWindowOnly: true }
+  );
+  fakeNow += 70 * 1000;
+  const ret = dayCare.observeForeground({ kind: "host", behindForeground: false }, null, { hostWindowOnly: true });
+  assert.equal(ret.tease.mode, "return");
+  assert.equal(ret.tease.appKind, "media");
+
+  // Situation A: desktop mode dwelling >= 45s in a game triggers once without requiring return.
+  dayCare.observeForeground(
+    { kind: "other", behindForeground: true },
+    { app: "steam", appKind: "game", activityKind: "game", title: "Steam" },
+    { hostWindowOnly: false }
+  );
+  fakeNow += 50 * 1000;
+  const dwell = dayCare.observeForeground(
+    { kind: "other", behindForeground: true },
+    { app: "steam", appKind: "game", activityKind: "game", title: "Steam" },
+    { hostWindowOnly: false }
+  );
+  assert.equal(dwell.tease.mode, "desktop");
+  assert.equal(dwell.tease.appKind, "game");
+});
+
+test("InteractionMood triggers woke-up, sulking on repeated pokes, soothing on head/pet, lazy cooldown and theater classification", () => {
+  let fakeNow = new Date("2026-11-18T12:05:00").getTime();
+  const mood = new InteractionMood({ now: () => fakeNow, random: () => 0.1 });
+
+  // Sleeping wakeup triggers woke-up pool cleanly.
+  const woke = mood.recordPoke({ region: "head", wasSleeping: true, streak: 1 });
+  assert.equal(woke.kind, "woke-up");
+  assert.equal(woke.linePool, "wokeUp");
+
+  // Slow casual quip clicks (>2s apart) cool down and never trigger accidental sulking.
+  for (let i = 0; i < 6; i++) {
+    fakeNow += 5000;
+    const casual = mood.recordPoke({ region: "body", wasSleeping: false, streak: 1 });
+    assert.equal(casual.sulking, false);
+  }
+
+  // Rapid body pokes push annoyance >= 4 into sulking state.
+  let res;
+  for (let i = 1; i <= 4; i++) {
+    res = mood.recordPoke({ region: "body", wasSleeping: false, streak: i });
+  }
+  assert.equal(res.kind, "sulking");
+  assert.equal(res.sulking, true);
+
+  // Gentle head tap soothes sulking cleanly and raises affection.
+  const soothed = mood.recordPoke({ region: "head", wasSleeping: false, streak: 1 });
+  assert.equal(soothed.kind, "soothed");
+  assert.equal(soothed.sulking, false);
+
+  // Hover pet also soothes sulking cleanly, and time passage cools annoyance lazily without timers.
+  for (let i = 1; i <= 4; i++) {
+    mood.recordPoke({ region: "body", wasSleeping: false, streak: i });
+  }
+  assert.equal(mood.sulking, true);
+  const petSoothed = mood.recordPet();
+  assert.equal(petSoothed.kind, "soothed");
+  assert.equal(mood.sulking, false);
+
+  mood.recordPoke({ region: "body", wasSleeping: false, streak: 3 });
+  mood.recordPoke({ region: "body", wasSleeping: false, streak: 4 });
+  assert.equal(mood.sulking, true);
+  fakeNow += 60000;
+  mood.decay(fakeNow);
+  assert.equal(mood.sulking, false);
+  assert.equal(mood.annoyance, 0);
+
+  // Verify IdlePolicy theater classification & all new dialogue/action pools exist cleanly.
+  assert.equal(IdlePolicy.classifyIdleTheater("吃午餐", "吃喝"), "mealtime");
+  assert.equal(IdlePolicy.classifyIdleTheater("变鸽子", "才艺表演"), "talent");
+  assert.equal(IdlePolicy.classifyIdleTheater("待机呼吸休闲", "待机"), null);
+
+  const pack = new CharacterPack();
+  const dlg = require("../assets/dialogue/zh-CN.json").lines;
+  for (const key of ["wokeUp", "sulking", "soothed", "mealtime", "talent"]) {
+    assert(Array.isArray(dlg[key]) && dlg[key].length >= 3, `missing dialogue pool ${key}`);
+  }
+  for (const poolName of ["sulking", "soothed", "talent"]) {
+    const picked = pack.resolveInteractionAction({ trigger: "click" });
+    assert(picked && picked.actionId);
+    const resolved = pack.pickFromPool(require("../src/domain/character-pack.cjs").REACTION_POOLS[poolName]);
+    assert(pack.getAction(resolved), `invalid action in pool ${poolName}`);
+  }
+});
+
+test("AwayPatrolController handles visible 12fps patrol, hidden-return caught snap, auto/manual return and valid animations", () => {
+  const pack = new CharacterPack();
+  assert(pack.getAction(WALK_ACTION_ID));
+  assert(pack.getAction(CAUGHT_ACTION_ID));
+  for (const id of MISCHIEF_ACTION_IDS) {
+    assert(pack.getAction(id), `missing mischief action ${id}`);
+  }
+
+  let fakeNow = new Date("2026-11-18T16:00:00").getTime();
+  const area = { x: 0, y: 0, width: 1200, height: 800 };
+  const patrol = new AwayPatrolController({ now: () => fakeNow, stepPx: 50, returnStepPx: 50 });
+  assert.equal(patrol.nextTriggerDelayMs(() => 0), 6 * 60000);
+  assert.equal(patrol.nextTriggerDelayMs(() => 0.5), 8 * 60000);
+  assert.equal(patrol.nextTriggerDelayMs(() => 1), 10 * 60000);
+
+  // Case A: visible patrol starts walking left from right-side anchor at integer steps.
+  const started = patrol.startVisiblePatrol({
+    area,
+    size: 220,
+    homeAnchor: { visualX: 960, y: 200, dockSide: "right", facing: "right" },
+    random: () => 0.1,
+  });
+  assert.equal(started.phase, "wandering");
+  assert.equal(started.action.actionId, WALK_ACTION_ID);
+
+  // Holds horizontal position stationary during stand-to-step intro warmup (~1850ms), then translates smoothly.
+  assert.equal(patrol.tick({ returnMode: "auto" }).waiting, true);
+  assert.equal(patrol.currentVisualX, 960);
+
+  let tick;
+  for (let i = 0; i < 60; i++) {
+    fakeNow += 120;
+    tick = patrol.tick({ returnMode: "auto" });
+    if (tick.waiting) {
+      assert.equal(tick.warmingUp, true);
+      continue;
+    }
+    if (tick.stopTimer) break;
+    assert.equal(Number.isInteger(tick.visualX), true);
+    assert.equal(tick.facing, "right");
+  }
+  assert.equal(tick.phase, "mischief");
+  assert.equal(tick.stopTimer, true);
+  assert(MISCHIEF_ACTION_IDS.includes(tick.action.actionId));
+
+  // User returns -> holds full startled reaction (~4.8s) -> auto runs back home after warmup with facing flipped toward home.
+  const caught = patrol.onUserReturned({ area, size: 220 });
+  assert.equal(caught.phase, "caught");
+  assert.equal(caught.action.actionId, CAUGHT_ACTION_ID);
+  assert.equal(patrol.tick({ returnMode: "auto" }).waiting, true);
+  fakeNow += 1600;
+  assert.equal(patrol.tick({ returnMode: "auto" }).waiting, true);
+  fakeNow += 3400;
+  const startReturn = patrol.tick({ returnMode: "auto" });
+  assert.equal(startReturn.phase, "returning");
+  assert.equal(startReturn.facing, "left");
+  const holdStartX = startReturn.visualX;
+  assert.equal(patrol.tick({ returnMode: "auto" }).waiting, true);
+  assert.equal(patrol.currentVisualX, holdStartX);
+
+  let retTick;
+  for (let i = 0; i < 60; i++) {
+    fakeNow += 120;
+    retTick = patrol.tick({ returnMode: "auto" });
+    if (retTick.arrivedHome) break;
+  }
+  assert.equal(retTick.arrivedHome, true);
+  assert.equal(patrol.isActive(), false);
+
+  // Case B: hidden while away uses zero ticks, snaps across the workspace (not beside corner), holds startled expression, and supports manual wait-for-drag.
+  const hiddenPatrol = new AwayPatrolController({ now: () => fakeNow });
+  assert.equal(hiddenPatrol.markHiddenAwayReady({ visualX: 960, y: 200, dockSide: "right", facing: "right" }, () => 0.5), true);
+  assert.equal(hiddenPatrol.needsStepTimer(), false);
+  const snap = hiddenPatrol.onUserReturned({ area, size: 220, random: () => 0.3 });
+  assert.equal(snap.phase, "caught");
+  assert(snap.visualX < 960 - 250 && snap.visualX >= 12);
+  fakeNow += 1600;
+  assert.equal(hiddenPatrol.tick({ returnMode: "manual" }).waiting, true);
+  fakeNow += 3800;
+  const waitDrag = hiddenPatrol.tick({ returnMode: "manual" });
+  assert.equal(waitDrag.phase, "waiting-drag");
+  assert.equal(waitDrag.stopTimer, true);
+  assert.equal(hiddenPatrol.isActive(), true);
+  hiddenPatrol.reset();
+  assert.equal(hiddenPatrol.isActive(), false);
+
+  // Narrow window avoids out-of-bounds travel.
+  assert.equal(hiddenPatrol.pickTargetVisualX({ x: 0, y: 0, width: 320, height: 600 }, 220, 40), null);
+
+  // Settings persistence for awayPatrolOn / awayPatrolReturnMode.
+  const sm = new SettingsManager(path.join(tmpDir(), "patrol-settings.json"));
+  assert.equal(sm.get("awayPatrolOn"), true);
+  assert.equal(sm.get("awayPatrolReturnMode"), "auto");
+  sm.update({ awayPatrolOn: false, awayPatrolReturnMode: "manual" });
+  assert.equal(sm.get("awayPatrolOn"), false);
+  assert.equal(sm.get("awayPatrolReturnMode"), "manual");
+});
+
+test("AwayTracker and CareMonitor treat unfocused visible host (hostFocused: false) as away", () => {
+  const { CareMonitor } = require("../src/domain/ai-memory.cjs");
+  let fakeNow = new Date("2026-11-18T17:00:00").getTime();
+  const tracker = new AwayTracker({ thresholdMs: 60000, now: () => fakeNow });
+  const care = new CareMonitor({ now: () => fakeNow, appTeaseThresholdMs: 30000 });
+
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false, hostFocused: true }), "active");
+  assert.equal(care.observeForeground({ kind: "host", behindForeground: false, hostFocused: true }, null), null);
+
+  // Switching to another app while Antigravity stays unminimized (kind === "host", hostFocused: false) must trigger away!
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false, hostFocused: false }), "entered-away");
+  tracker.recordAwayMeta({ app: "chrome", appKind: "browser", activityKind: "browser", title: "YouTube" });
+  care.observeForeground({ kind: "host", behindForeground: false, hostFocused: false }, { app: "chrome", title: "YouTube" });
+
+  fakeNow += 65000;
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false, hostFocused: false }), "away");
+  care.observeForeground({ kind: "host", behindForeground: false, hostFocused: false }, { app: "chrome", title: "YouTube" });
+
+  // Returning focus to Antigravity produces eligible return and tease.
+  assert.equal(tracker.observe({ kind: "host", behindForeground: false, hostFocused: true }), "active");
+  const tease = care.observeForeground({ kind: "host", behindForeground: false, hostFocused: true }, null);
+  assert.equal(tease?.tease?.mode, "return");
+  assert.equal(tease?.tease?.app, "chrome");
+  const ret = tracker.consumeEligibleReturn();
+  assert.equal(ret?.awayScreenMeta?.app, "chrome");
+});
+
+test("CharacterPack exposes moving sub-range and SpritePlayer advanceFrameIndex wraps cleanly within [26..89]", () => {
+  const { CharacterPack } = require("../src/domain/character-pack.cjs");
+  const { advanceFrameIndex } = require("../src/renderer/sprite-player.js");
+  const pack = new CharacterPack();
+  const payload = pack.toRendererPayload();
+  const walk = payload.actionsById["螃蟹走路"];
+  assert(walk, "expected 螃蟹走路 in renderer payload");
+  assert(Array.isArray(walk.moving) && walk.moving.length > 0, "expected moving span in renderer payload");
+  const [loopStart, loopEnd] = walk.moving[0];
+  assert.equal(loopStart, 26);
+  assert.equal(loopEnd, 89);
+
+  // Never visits stand-still frames 0..25 or 90..119 while looping moving span.
+  let idx = loopStart;
+  for (let i = 0; i < 150; i++) {
+    const res = advanceFrameIndex(idx, 1, 120, { loop: true, loopStart, loopEnd });
+    idx = res.frameIndex;
+    assert.equal(res.completed, false);
+    assert(idx >= loopStart && idx <= loopEnd, `frame ${idx} escaped moving range [${loopStart}..${loopEnd}]`);
+  }
+  const wrapEdge = advanceFrameIndex(89, 1, 120, { loop: true, loopStart: 26, loopEnd: 89 });
+  assert.equal(wrapEdge.frameIndex, 26);
+  const clampedStart = advanceFrameIndex(5, 1, 120, { loop: true, loopStart: 26, loopEnd: 89 });
+  assert.equal(clampedStart.frameIndex, 26);
+
+  // Intro-enabled clips (e.g. 原地漂浮踏步) play frames 0..21 smoothly during warmup, then wrap 89 -> 22.
+  const introStep = advanceFrameIndex(5, 1, 120, { loop: true, loopStart: 22, loopEnd: 89, allowIntro: true });
+  assert.equal(introStep.frameIndex, 6);
+  const introWrap = advanceFrameIndex(89, 1, 120, { loop: true, loopStart: 22, loopEnd: 89, allowIntro: true });
+  assert.equal(introWrap.frameIndex, 22);
 });

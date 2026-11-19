@@ -7,13 +7,20 @@ contextBridge.exposeInMainWorld("widgetApi", {
   playAction: (actionId) => ipcRenderer.send("widget:play-action", actionId),
   pointer: (v) => ipcRenderer.invoke("widget:pointer", v),
   hit: (v) => ipcRenderer.send("widget:hit", v),
+  focusWindow: () => ipcRenderer.send("widget:focus"),
   audio: (v) => ipcRenderer.invoke("widget:audio", v),
   aiAsk: (payload) => ipcRenderer.invoke("widget:ai-ask", payload),
   aiTest: () => ipcRenderer.invoke("widget:ai-test"),
+  aiMemoryClear: () => ipcRenderer.invoke("widget:ai-memory-clear"),
   subscribe: (callback) => {
     const h = (_e, data) => callback(data);
     ipcRenderer.on("widget:snapshot", h);
     return () => ipcRenderer.removeListener("widget:snapshot", h);
+  },
+  onPatrolPose: (callback) => {
+    const h = (_e, data) => callback(data);
+    ipcRenderer.on("widget:patrol-pose", h);
+    return () => ipcRenderer.removeListener("widget:patrol-pose", h);
   },
   onStep: (callback) => {
     const h = (_e, data) => callback(data);

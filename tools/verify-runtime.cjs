@@ -221,6 +221,13 @@ async function main(){
   assert(toastBounds.width>=300&&toastBounds.height>=140,"Rounded-rectangle AI toast should provide spacious reading area: "+JSON.stringify(toastBounds));
   assert(await page.locator("#ai-toast-meta").textContent()==="gemini-3.8-flash · 自动顺延(gemini-4-hydrogen) · 主动");
   await page.screenshot({path:path.join(out,"widget-ai-toast.png"),omitBackground:true});
+  assert.equal(await page.locator("#ai-toast-composer").isVisible(),false);
+  await page.locator("#ai-toast-reply").click();
+  await page.waitForFunction(()=>!document.getElementById("ai-toast-composer").hidden);
+  const expandedBounds=await page.locator("#ai-toast").boundingBox();
+  assert(expandedBounds&&expandedBounds.y>=4&&expandedBounds.x+expandedBounds.width<=winW-4,"Expanded AI toast composer must stay inside widget window: "+JSON.stringify(expandedBounds));
+  await page.locator("#ai-toast-input").fill("继续说说");
+  assert.equal(await page.locator("#ai-toast-input").inputValue(),"继续说说");
   await page.locator("#ai-toast-open").click();
   await page.waitForFunction(()=>document.getElementById("ai-toast").hidden&&document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
   await settings.locator("#aiEnabled").uncheck();

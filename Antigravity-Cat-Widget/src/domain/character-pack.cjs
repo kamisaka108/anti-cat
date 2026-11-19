@@ -83,6 +83,28 @@ const REACTION_POOLS = {
     "工作状态-清点归档",
     "深度思考碎碎念",
   ],
+  sulking: [
+    "点击回应-傲娇生气",
+    "用蓬松紫色猫尾拍打地面",
+    "偷吃零食被抓住",
+    "嘟嘴吹泡泡特效",
+  ],
+  soothed: [
+    "点击回应-害羞惊讶",
+    "凭空生花",
+    "点击回应-开心跃动",
+    "猫耳娘屈膝礼仪",
+  ],
+  talent: [
+    "优雅猫耳娘舞",
+    "可爱宅舞",
+    "轻快摇摆舞",
+    "星星精灵现世",
+    "变鸽子",
+    "凭空生花",
+    "小提琴演奏",
+    "扑克魔术",
+  ],
 };
 
 // Future extension hook for desktop wandering & foreground app awareness
@@ -271,6 +293,7 @@ class CharacterPack {
         name: action.name,
         category: action.category,
         facing: action.facing,
+        moving: action.moving || null,
         spritesheet: action.spritesheet,
         webpUrl: action.webpUrl,
         audioUrl: action.audioUrl,

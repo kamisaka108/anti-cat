@@ -175,6 +175,15 @@
     };
   }
 
+  const MEAL_ACTION_IDS = new Set(["吃早餐", "吃午餐", "吃晚餐", "涮火锅", "吃长寿面"]);
+  const TALENT_CATEGORIES = new Set(["才艺表演", "魔法特效"]);
+
+  function classifyIdleTheater(actionId, category = "") {
+    if (MEAL_ACTION_IDS.has(actionId)) return "mealtime";
+    if (TALENT_CATEGORIES.has(category)) return "talent";
+    return null;
+  }
+
   const api = {
     INTERVAL_MS,
     QUIET_YAWN_MS,
@@ -186,6 +195,7 @@
     actionWeight,
     buildIdleGroups,
     pickIdleRotation,
+    classifyIdleTheater,
   };
 
   root.StarIdlePolicy = api;

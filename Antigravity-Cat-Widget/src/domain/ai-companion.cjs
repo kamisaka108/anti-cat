@@ -13,9 +13,10 @@ class AICompanion {
   constructor(options = {}) {
     this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, cooldownPath: options.cooldownPath, now: options.now });
     this.screenSense = options.screenSense || new ScreenSense(options.screenSenseOptions);
+    this.memoryStore = options.memoryStore || null;
     this.generateFn = options.generateFn || generatePetReply;
     this.busy = false;
-    this.history = []; // Ephemeral rolling conversation in memory only (max 4 pairs).
+    this.history = this.memoryStore ? this.memoryStore.getInitialHistory() : [];
     this.lastReply = null;
     this.lastError = null;
   }
@@ -27,7 +28,13 @@ class AICompanion {
       lastReply: this.lastReply,
       lastError: this.lastError,
       historyCount: this.history.length,
+      memoryStats: this.memoryStore ? this.memoryStore.getStats() : null,
     };
+  }
+
+  clearMemory() {
+    this.history = [];
+    this.memoryStore?.clear();
   }
 
   pushHistory(role, text) {
@@ -42,6 +49,7 @@ class AICompanion {
     contextSummary = {},
     lowestQuota = null,
     awayInfo = null,
+    careInfo = null,
   } = {}) {
     if (this.busy) {
       return { ok: false, reason: "busy", error: "本喵正在思考上一条问题，等一下下~" };
@@ -69,6 +77,13 @@ class AICompanion {
     const prevLastCallAt = this.sentinel.lastCallAt;
     try {
       const screenMeta = settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
+      const memoryEnabled = Boolean(this.memoryStore && settings.aiMemoryOn !== false);
+      if (memoryEnabled) {
+        if (contextSummary?.userTopic) this.memoryStore.recordTopic(contextSummary.userTopic);
+        if (awayInfo?.awayScreenMeta) this.memoryStore.recordAppHabit(awayInfo.awayScreenMeta);
+        else if (careInfo?.app && trigger === "app-switch-tease") this.memoryStore.recordAppHabit(careInfo);
+      }
+
       const compactPrompt = buildCompactContext({
         trigger,
         userQuestion,
@@ -76,6 +91,8 @@ class AICompanion {
         screenMeta,
         lowestQuota,
         awayInfo,
+        careInfo,
+        memoryDigest: memoryEnabled ? this.memoryStore.formatDigest() : "",
       });
 
       this.sentinel.recordCall();
@@ -108,7 +125,7 @@ class AICompanion {
             endpoint: settings.aiEndpoint,
             apiKey: settings.aiApiKey,
             userText: compactPrompt,
-            history: this.history,
+            history: [...this.history],
             timeoutMs: candidateTimeoutMs,
             // Only do single-attempt upstream call when switching candidates so replies stay snappy.
             maxRetries: hasNext ? 0 : isManual ? 1 : 0,
@@ -137,6 +154,11 @@ class AICompanion {
       if (!isManual) this.sentinel.markProactiveEvent(trigger);
       if (userQuestion) this.pushHistory("user", userQuestion);
       this.pushHistory("assistant", reply.text);
+      if (memoryEnabled) {
+        if (isManual) this.memoryStore.recordDialog(userQuestion, reply.text);
+        if (trigger === "late-night-care") this.memoryStore.markLateNight(careInfo?.nightKey);
+        if (trigger === "work-break-care") this.memoryStore.markWorkBreak();
+      }
       this.lastError = null;
       this.lastReply = {
         text: reply.text,

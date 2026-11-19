@@ -167,11 +167,13 @@ internal static class ForegroundHost {
                 if(available)followHost();
                 StackWithHost(widget,trackedHost);
                 string bounds=available?Bounds(trackedHost):null;
+                IntPtr fgRoot=foreground!=IntPtr.Zero?GetAncestor(foreground,3):IntPtr.Zero;
+                bool hostFocused=available&&(pid==parentId||foreground==trackedHost||fgRoot==trackedHost||IsHost(fgRoot)||IsHost(foreground));
                 string kind=bounds==null?"other":(pid==parentId?"self":"host");
                 bool behind=false;for(IntPtr w=GetWindow(foreground,2);w!=IntPtr.Zero;w=GetWindow(w,2)){
                     if(w==widget){behind=true;break;}
                 }
-                string message="{\"restoreGeneration\":"+restoreGeneration+",\"kind\":\""+kind+"\",\"bounds\":"+(bounds??"null")+
+                string message="{\"restoreGeneration\":"+restoreGeneration+",\"kind\":\""+kind+"\",\"hostFocused\":"+(hostFocused?"true":"false")+",\"bounds\":"+(bounds??"null")+
                     ",\"attached\":"+(widget!=IntPtr.Zero&&trackedHost!=IntPtr.Zero?"true":"false")+
                     ",\"widgetVisible\":"+(widget!=IntPtr.Zero&&IsWindowVisible(widget)?"true":"false")+
                     ",\"aboveHost\":"+(widget!=IntPtr.Zero&&GetWindow(trackedHost,3)==widget?"true":"false")+

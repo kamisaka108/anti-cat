@@ -16,6 +16,30 @@
     };
   }
 
+  function advanceFrameIndex(
+    frameIndex,
+    elapsedFrames,
+    totalFrames,
+    { loop = true, loopStart = 0, loopEnd = null, allowIntro = false } = {}
+  ) {
+    const total = Math.max(1, totalFrames || 120);
+    const step = Math.max(1, elapsedFrames || 1);
+    const minFrame = loop ? Math.max(0, Math.min(total - 1, Number.isInteger(loopStart) ? loopStart : 0)) : 0;
+    const maxFrame =
+      loop && Number.isInteger(loopEnd) && loopEnd >= minFrame
+        ? Math.min(total - 1, loopEnd)
+        : total - 1;
+    const span = Math.max(1, maxFrame - minFrame + 1);
+    const nextFrame = frameIndex + step;
+    if (nextFrame > maxFrame) {
+      if (loop) {
+        return { frameIndex: minFrame + ((nextFrame - maxFrame - 1) % span), completed: false };
+      }
+      return { frameIndex: total - 1, completed: true };
+    }
+    return { frameIndex: loop && !allowIntro && nextFrame < minFrame ? minFrame : nextFrame, completed: false };
+  }
+
   class SpritePlayer {
     constructor(canvas, options = {}) {
       this.canvas = canvas;
@@ -33,6 +57,9 @@
       this.requestedId = null;
       this.currentAction = null;
       this.currentLoop = true;
+      this.loopStart = 0;
+      this.loopEnd = null;
+      this.allowIntro = false;
       this.currentOnComplete = null;
       this.frameIndex = 0;
       this.lastTickAt = 0;
@@ -174,7 +201,10 @@
       return this.loadSheet(action).catch(() => null);
     }
 
-    async play(actionId, { loop = true, reset = false, onComplete = null } = {}) {
+    async play(
+      actionId,
+      { loop = true, reset = false, loopStart = 0, loopEnd = null, initialFrame = null, allowIntro = false, onComplete = null } = {}
+    ) {
       if (this.destroyed) return false;
       const action = this.actionsById.get(actionId);
       if (!action) return false;
@@ -182,7 +212,20 @@
       clearTimeout(this.reducedTimer);
       this.reducedTimer = null;
 
-      if (this.requestedId === action.id && this.currentLoop === loop && !reset) {
+      const totalFrames = Math.max(1, action.spritesheet?.frameCount || 120);
+      const cleanStart = loop && Number.isInteger(loopStart) && loopStart >= 0 && loopStart < totalFrames ? loopStart : 0;
+      const cleanEnd = loop && Number.isInteger(loopEnd) && loopEnd >= cleanStart && loopEnd < totalFrames ? loopEnd : null;
+      const cleanAllowIntro = Boolean(loop && allowIntro);
+      const startAt = Number.isInteger(initialFrame) && initialFrame >= 0 && initialFrame < totalFrames ? initialFrame : cleanStart;
+
+      if (
+        this.requestedId === action.id &&
+        this.currentLoop === loop &&
+        this.loopStart === cleanStart &&
+        this.loopEnd === cleanEnd &&
+        this.allowIntro === cleanAllowIntro &&
+        !reset
+      ) {
         this.currentOnComplete = onComplete;
         this.touchCache(action.id);
         if (this.currentAction?.id === action.id && !this.reducedMotion) this.ensureTicker();
@@ -204,7 +247,10 @@
 
         this.currentAction = action;
         this.currentLoop = loop;
-        this.frameIndex = 0;
+        this.loopStart = cleanStart;
+        this.loopEnd = cleanEnd;
+        this.allowIntro = cleanAllowIntro;
+        this.frameIndex = startAt;
         this.lastTickAt = performance.now();
         this.canvas.dataset.action = action.id;
         this.canvas.dataset.ready = "true";
@@ -272,25 +318,22 @@
         if (now - this.lastTickAt > 500) this.lastTickAt = now;
 
         const total = Math.max(1, this.currentAction.spritesheet?.frameCount || 120);
-        const nextFrame = this.frameIndex + elapsedFrames;
-        if (nextFrame >= total) {
-          if (this.currentLoop) {
-            this.frameIndex = nextFrame % total;
-            this.drawCurrentFrame();
-          } else {
-            this.frameIndex = total - 1;
-            this.drawCurrentFrame();
-            const cb = this.currentOnComplete;
-            const completedAction = this.currentAction;
-            this.currentOnComplete = null;
-            this.stopTicker();
-            cb?.(completedAction);
-            this.onActionEnd?.(completedAction);
-            return;
-          }
-        } else {
-          this.frameIndex = nextFrame;
-          this.drawCurrentFrame();
+        const stepResult = advanceFrameIndex(this.frameIndex, elapsedFrames, total, {
+          loop: this.currentLoop,
+          loopStart: this.loopStart,
+          loopEnd: this.loopEnd,
+          allowIntro: this.allowIntro,
+        });
+        this.frameIndex = stepResult.frameIndex;
+        this.drawCurrentFrame();
+        if (stepResult.completed) {
+          const cb = this.currentOnComplete;
+          const completedAction = this.currentAction;
+          this.currentOnComplete = null;
+          this.stopTicker();
+          cb?.(completedAction);
+          this.onActionEnd?.(completedAction);
+          return;
         }
       };
       this.rafId = requestAnimationFrame(step);
@@ -319,7 +362,7 @@
   }
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { SpritePlayer, computeFrameRect };
+    module.exports = { SpritePlayer, computeFrameRect, advanceFrameIndex };
   } else {
     root.StarSpritePlayer = SpritePlayer;
     root.computeSpriteFrameRect = computeFrameRect;

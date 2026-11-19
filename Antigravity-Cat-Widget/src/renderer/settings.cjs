@@ -15,6 +15,8 @@
   const keys = [
     "hostWindowOnly",
     "easterEggs",
+    "awayPatrolOn",
+    "awayPatrolReturnMode",
     "idleRotationOn",
     "idleFrequency",
     "workRotationOn",
@@ -29,6 +31,7 @@
     "aiPersonaPrompt",
     "aiProactiveOn",
     "aiScreenMetaOn",
+    "aiMemoryOn",
     "aiCooldownMinutes",
     "aiDailyMaxCalls",
     "scale",
@@ -144,6 +147,18 @@
       $("ai-status-text").textContent = "测试异常：" + (e.message || e);
     } finally {
       $("ai-test").disabled = false;
+    }
+  };
+
+  $("ai-memory-clear").onclick = async () => {
+    $("ai-memory-clear").disabled = true;
+    try {
+      await api.aiMemoryClear();
+      $("saved").textContent = "已清空本地陪伴记忆";
+    } catch {
+      $("saved").textContent = "清空失败，请重试";
+    } finally {
+      $("ai-memory-clear").disabled = false;
     }
   };
 

@@ -1,5 +1,21 @@
 # 更新记录
 
+## 1.5.0 · 轻量陪伴记忆、主动关怀、情绪小剧场、离开巡逻捣乱与气泡内联追问 / 2026-11-19
+
+- **P0-1 · 轻量本地陪伴记忆与多场景主动关怀（[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[screen-sense.cjs](Antigravity-Cat-Widget/src/adapters/screen-sense.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)）**：
+  - 新增本地持久化记忆 `AIMemoryStore`（`ai-memory.json`），零后台轮询、按上限裁剪记录最近话题、关怀备注、常用称呼、高频应用习惯与连续熬夜天数；支持在设置页随时开关 `aiMemoryOn` 与一键清空本地记忆。
+  - 新增 `CareMonitor` 与扩展前台场景分类（浏览器/视频/游戏/聊天/文档等），打通 **熬夜查岗（`late-night-care`）**、**连续专注久坐喝水提醒（`work-break-care`）** 与 **切窗摸鱼吐槽（`app-switch-tease`，兼容宿主内切回与桌面常驻两种场景）**。
+- **P0-2 · 互动情绪小剧场与分区反馈（[personality.js](Antigravity-Cat-Widget/src/renderer/personality.js)、[idle-policy.js](Antigravity-Cat-Widget/src/renderer/idle-policy.js)、[character-pack.cjs](Antigravity-Cat-Widget/src/domain/character-pack.cjs)、[zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json)）**：
+  - 新增事件驱动无常驻计时器的 `InteractionMood` 状态机：支持好感度积累、短时间连续快戳触发气鼓鼓（`sulking`）、摸头或抚摸安抚哄好（`soothed`）、戳醒沉眠的起床气反馈（`woke-up`）以及高好感度下的才艺展示剧场（`talent`）。
+  - 待机轮播识别饭点（`mealtime`）与才艺（`talent`）动作并联动喵言喵语台词。
+- **P0-3 · 离开窗口 6–10 分钟屏内巡逻捣乱与抓包回归（[away-patrol.cjs](Antigravity-Cat-Widget/src/domain/away-patrol.cjs)、[ForegroundHost.cs](Antigravity-Cat-Widget/src/native/ForegroundHost.cs)、[sprite-player.js](Antigravity-Cat-Widget/src/renderer/sprite-player.js)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：
+  - 在原生前景监测程序 `ForegroundHost.cs` 中新增实时 `hostFocused` 字段，准确识别 Antigravity 未最小化但已切去其他窗口/桌面的失焦状态。
+  - 离开 Antigravity 达 **6–10 分钟**随机阈值后，可见模式（场景 A）沿宿主/工作区按 12fps 步进巡逻并做小捣乱，最小化/隐藏模式（场景 B）隐藏期间零能耗并在切回时按宿主可用宽度自适应在反方向远处现身受惊；支持设置“吓一跳并自己跑回原位 / 留在原地等我手动拖回”两种回位方式（`awayPatrolOn`、`awayPatrolReturnMode`）。
+  - 细节与动画打磨：将默认巡逻动作切换为 `原地漂浮踏步` 并加入 `1850ms` 站定起浮预热与预解码，消除起手位移错位；将 `被吓一跳` 受惊展示放宽至 `4.8s`（隐藏冷切回追加 `500ms` 缓冲）；`SpritePlayer` 支持 `moving` 子区间循环与 `allowIntro` 平滑续接；朝向镜像由 `rotateY(180deg)` 改为无过渡 `scaleX(-1)` 消除 3D 翻台历转轴感；统一在思考、模型步完成、拖拽、唤醒与切回聚焦时刷新交互时间戳，彻底修复右下角高频循环入睡。
+- **P0-4 · 回复气泡内联快捷追问（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：
+  - 头顶圆角回复气泡 `#ai-toast` 新增 **「接着聊」** 按钮与折叠式内联输入框，支持 `widget:focus` 获焦直接输入并按 Enter 追问、输入期间自动挂起收起倒计时。
+- **测试与验收**：单元测试扩充至 **75 项**全绿，并通过 Electron 端到端运行时校验 `npm run verify:runtime`。
+
 ## 1.4.3 · 修复 Gemini 3.x 默认思考挤占导致的半截句截断与顺延提速 / 2026-11-17
 
 - **彻底修复输出半句截断（`MAX_TOKENS`）**：此前非 Gemini 4 模型默认 `maxOutputTokens: 512` 且未传 `thinkingConfig`，导致 `gemini-3.6-flash` / `gemini-3-flash-preview` 先在内部消耗约 `480–492` 个思考 token 后仅剩十几字额度即触发 `MAX_TOKENS` 硬截断（例如在形容词一半处戛然而止）。现统一放宽至 `maxOutputTokens: 1024`，并按型号精准下发兼容思考档位（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）：

@@ -22,6 +22,8 @@ const DEFAULT_SETTINGS = {
   hostOffsetY: 18,
   hostDock: "",
   easterEggs: true,
+  awayPatrolOn: true,
+  awayPatrolReturnMode: "auto",
   idleRotationOn: true,
   idleFrequency: "normal",
   workRotationOn: true,
@@ -36,6 +38,7 @@ const DEFAULT_SETTINGS = {
   aiPersonaPrompt: "",
   aiProactiveOn: true,
   aiScreenMetaOn: true,
+  aiMemoryOn: true,
   aiCooldownMinutes: 8,
   aiDailyMaxCalls: 40,
   aiQuietStartHour: null,
@@ -55,6 +58,7 @@ const ALLOWED_SOUND_SETS = ["original", "wood-tap", "bubble-pop", "soft-spring"]
 const ALLOWED_PACKS = ["gemini"];
 const ALLOWED_FREQUENCIES = ["quiet", "normal", "lively"];
 const ALLOWED_AI_PROVIDERS = ["gemini-ai-studio", "ollama", "openai-compatible"];
+const ALLOWED_PATROL_RETURN_MODES = ["auto", "manual"];
 
 function clampStr(v, fallback = "", max = 256) {
   return typeof v === "string" ? v.trim().slice(0, max) : fallback;
@@ -79,6 +83,7 @@ class SettingsManager {
       "snap",
       "hostWindowOnly",
       "easterEggs",
+      "awayPatrolOn",
       "idleRotationOn",
       "workRotationOn",
       "taskNoticeOn",
@@ -88,6 +93,7 @@ class SettingsManager {
       "aiAutoFallback",
       "aiProactiveOn",
       "aiScreenMetaOn",
+      "aiMemoryOn",
     ]) {
       s[k] = bool(s[k], DEFAULT_SETTINGS[k]);
     }
@@ -119,6 +125,7 @@ class SettingsManager {
     s.aiDailyMaxCalls = finite(s.aiDailyMaxCalls, 40, 1, 500);
     s.aiQuietStartHour = finite(s.aiQuietStartHour, null, 0, 23);
     s.aiQuietEndHour = finite(s.aiQuietEndHour, null, 0, 23);
+    s.awayPatrolReturnMode = ALLOWED_PATROL_RETURN_MODES.includes(s.awayPatrolReturnMode) ? s.awayPatrolReturnMode : "auto";
     return s;
   }
 

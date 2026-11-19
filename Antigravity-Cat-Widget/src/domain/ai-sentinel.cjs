@@ -166,7 +166,7 @@ class AISentinel {
     busy = false,
   } = {}) {
     if (!settings.aiEnabled || !settings.aiProactiveOn) return { trigger: false, reason: "disabled" };
-    if (!["task-complete", "task-error", "quota-low", "away-nudge"].includes(eventKind)) {
+    if (!["task-complete", "task-error", "quota-low", "away-nudge", "late-night-care", "work-break-care", "app-switch-tease"].includes(eventKind)) {
       return { trigger: false, reason: "unknown-event" };
     }
     if (busy) return { trigger: false, reason: "busy" };
@@ -192,7 +192,13 @@ class AISentinel {
     }
 
     const prevKindAt = this.lastEventAt.get(eventKind) || 0;
-    if (prevKindAt > 0 && nowMs - prevKindAt < cooldownMs * 1.5) {
+    const eventGapMs =
+      eventKind === "late-night-care" || eventKind === "work-break-care"
+        ? Math.max(cooldownMs * 5, 45 * 60000)
+        : eventKind === "app-switch-tease"
+          ? Math.max(cooldownMs * 2, 16 * 60000)
+          : cooldownMs * 1.5;
+    if (prevKindAt > 0 && nowMs - prevKindAt < eventGapMs) {
       return { trigger: false, reason: "event-cooldown" };
     }
 
@@ -212,26 +218,41 @@ function buildCompactContext({
   screenMeta = {},
   lowestQuota = null,
   awayInfo = null,
+  careInfo = null,
+  memoryDigest = "",
 } = {}) {
   const parts = [];
   parts.push(`触发=${trigger}`);
+  if (trigger === "late-night-care" && careInfo) {
+    parts.push(`关怀场景=深夜熬夜(${careInfo.timeLabel || "深夜"}, 连续记录=${careInfo.lateNightDays || 1}晚)`);
+  } else if (trigger === "work-break-care" && careInfo) {
+    parts.push(`关怀场景=连续专注${careInfo.focusMinutes || 55}分钟未休息(提醒喝水/活动筋骨)`);
+  } else if (trigger === "app-switch-tease" && careInfo) {
+    const mins = Math.max(1, Math.round((careInfo.durationMs || 60000) / 60000));
+    const kind = careInfo.appKind || "other";
+    const where = [careInfo.app ? `${careInfo.app}(${kind})` : kind, careInfo.title].filter(Boolean).join(" - ");
+    parts.push(`摸鱼感应=${careInfo.mode === "return" ? "刚切回" : "停留中"} · ${where} (约${mins}分钟)`);
+  }
   if (awayInfo?.awayMinutes) parts.push(`离开时长=${awayInfo.awayMinutes}分钟`);
   if (awayInfo?.awayScreenMeta?.app || awayInfo?.awayScreenMeta?.title) {
     const awayMeta = awayInfo.awayScreenMeta;
-    const awayTag = awayMeta.appKind && awayMeta.appKind !== "unknown" ? `${awayMeta.app}(${awayMeta.appKind})` : awayMeta.app;
+    const effKind = awayMeta.activityKind || awayMeta.appKind;
+    const awayTag = effKind && effKind !== "unknown" ? `${awayMeta.app}(${effKind})` : awayMeta.app;
     parts.push(`离开期间去看了=${[awayTag, awayMeta.title].filter(Boolean).join(" - ")}`);
   }
+  if (memoryDigest) parts.push(`陪伴记忆=${memoryDigest}`);
   if (contextSummary.userTopic) parts.push(`最近任务=${contextSummary.userTopic}`);
   if (contextSummary.recentTools?.length) parts.push(`工具=${contextSummary.recentTools.slice(0, 4).join(",")}`);
   if (contextSummary.lastError) parts.push(`最近报错=${contextSummary.lastError}`);
   if (typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) parts.push(`最低额度=${Math.round(lowestQuota)}%`);
   if (screenMeta?.app || screenMeta?.title) {
-    const appTag = screenMeta.appKind && screenMeta.appKind !== "unknown" ? `${screenMeta.app}(${screenMeta.appKind})` : screenMeta.app;
+    const curKind = screenMeta.activityKind || screenMeta.appKind;
+    const appTag = curKind && curKind !== "unknown" ? `${screenMeta.app}(${curKind})` : screenMeta.app;
     parts.push(`当前窗口=${[appTag, screenMeta.title].filter(Boolean).join(" - ")}`);
   }
   const cleanQ = typeof userQuestion === "string" ? userQuestion.trim().slice(0, 260) : "";
   if (cleanQ) parts.push(`用户问=${cleanQ}`);
-  return parts.join(" | ").slice(0, 560);
+  return parts.join(" | ").slice(0, 680);
 }
 
 class AwayTracker {
@@ -247,13 +268,13 @@ class AwayTracker {
     const kind = foregroundState?.kind || "unknown";
     if (kind === "unknown") return "unknown";
 
-    const activeInHost = (kind === "host" || kind === "self") && foregroundState.behindForeground !== true;
+    const activeInHost = (kind === "host" || kind === "self") && foregroundState.behindForeground !== true && foregroundState.hostFocused !== false;
     if (activeInHost) {
       this.seenHost = true;
       return "active";
     }
 
-    const isAway = kind === "other" || ((kind === "host" || kind === "self") && foregroundState.behindForeground === true);
+    const isAway = kind === "other" || ((kind === "host" || kind === "self") && (foregroundState.behindForeground === true || foregroundState.hostFocused === false));
     if (isAway && this.seenHost) {
       if (this.awayStartedAt === null) {
         this.awayStartedAt = this.now();
@@ -272,6 +293,7 @@ class AwayTracker {
     this.awayScreenMeta = {
       app,
       appKind: meta.appKind || "other",
+      activityKind: meta.activityKind || meta.appKind || "other",
       title: String(meta.title || "").trim(),
     };
   }

@@ -29,6 +29,9 @@
   let hit = null;
 
   let personality;
+  let interactionMood;
+  let currentIdleTheater = null;
+  let patrolOneShotPhase = null;
   let talkState;
   let talkLine;
   let eggTimer;
@@ -280,7 +283,13 @@
     idleRotateTimer = setTimeout(() => {
       idleRotateTimer = null;
       if (!snapshot || !character) return;
-      const busy = Boolean(pointer || activeOneShot || temporary || mascot.dataset.expression);
+      const busy = Boolean(
+        pointer ||
+        activeOneShot ||
+        temporary ||
+        mascot.dataset.expression ||
+        (snapshot.patrol?.phase && snapshot.patrol.phase !== "home")
+      );
       const picked = IdlePolicy.pickIdleRotation(character.actionsById, {
         enabled: snapshot.settings.idleRotationOn !== false,
         reducedMotion: Boolean(snapshot.settings.reducedMotion),
@@ -293,20 +302,71 @@
       });
       if (picked) {
         lastPlayedIdleAction = picked.actionId;
-        if (picked.loop) {
-          mascot.dataset.action = picked.actionId;
-          player.play(picked.actionId, { loop: true });
-        } else {
-          triggerOneShot(picked.actionId, { priority: "idle-rotate", withAudio: false });
+        const alreadySleeping =
+          picked.actionId === IdlePolicy?.SLEEP_ACTION_ID &&
+          mascot.dataset.action === IdlePolicy?.SLEEP_ACTION_ID;
+        if (!alreadySleeping) {
+          currentIdleTheater = IdlePolicy.classifyIdleTheater?.(picked.actionId, picked.category) || null;
+          if (currentIdleTheater && selected === "talk" && !closed && !temporary && personality) {
+            talkLine = personality.say(currentIdleTheater);
+            render();
+          }
+          if (picked.loop) {
+            mascot.dataset.action = picked.actionId;
+            player.play(picked.actionId, { loop: true });
+          } else {
+            triggerOneShot(picked.actionId, { priority: "idle-rotate", withAudio: false });
+          }
         }
       }
       scheduleIdleRotation();
     }, delay);
   }
 
+  function presentTheaterOutcome(outcome, { playAction = true } = {}) {
+    if (!outcome || !personality || snapshot?.settings?.easterEggs === false) return;
+    if (outcome.actionPool && playAction) {
+      triggerOneShot(pickPoolAction(outcome.actionPool), {
+        priority: "manual",
+        withAudio: true,
+        expression: outcome.expression || null,
+      });
+    }
+    if (outcome.expression) {
+      mascot.dataset.expression = outcome.expression === "crying" ? "crying" : "proud";
+      clearTimeout(eggTimer);
+      eggTimer = setTimeout(() => {
+        delete mascot.dataset.expression;
+        talkState = null;
+        render();
+      }, 3600);
+    }
+    if (!outcome.linePool) return;
+    const line = personality.say(outcome.linePool);
+    if (selected === "talk") {
+      temporary = null;
+      closed = false;
+      armBubble();
+      talkLine = line;
+      render();
+      return;
+    }
+    if (snapshot?.settings?.bubbleOn) {
+      const titles = {
+        "woke-up": "✦ 星语 · 被戳醒啦",
+        sulking: "✦ 星语 · 气鼓鼓",
+        soothed: "✦ 星语 · 被哄好啦",
+        talent: "✦ 星语 · 小剧场",
+      };
+      message(titles[outcome.kind] || "✦ 星语 · 小情绪", line, "", 4200, `好感度 ${outcome.affection}`, { phrase: true });
+      armBubble();
+    }
+  }
+
   function maybePlayWakeTransition(fromUserClick = false) {
     if (!character || snapshot?.settings.reducedMotion) return false;
     if (mascot.dataset.action !== IdlePolicy?.SLEEP_ACTION_ID) return false;
+    markUserInteraction();
     const wakeId = IdlePolicy?.WAKE_EXIT_ACTION_ID;
     if (!wakeId || !character.actionsById?.[wakeId]) return false;
     triggerOneShot(wakeId, { priority: fromUserClick ? "manual" : "wake", withAudio: Boolean(fromUserClick) });
@@ -384,6 +444,57 @@
       return;
     }
 
+    if (snapshot.patrol?.actionId && character.actionsById[snapshot.patrol.actionId]) {
+      if (activeOneShot && activeOneShot.priority !== "patrol") {
+        oneShotToken++;
+        activeOneShot = null;
+        stopActionAudio();
+      }
+      const patrolAction = character.actionsById[snapshot.patrol.actionId];
+      mascot.dataset.action = snapshot.patrol.actionId;
+      if (snapshot.patrol.phase === "wandering" || snapshot.patrol.phase === "mischief") {
+        player.preload("被吓一跳");
+      } else if (snapshot.patrol.phase === "caught" && snapshot.patrol.walkActionId) {
+        player.preload(snapshot.patrol.walkActionId);
+      }
+      if (snapshot.patrol.loop) {
+        patrolOneShotPhase = null;
+        const movingSpan = Array.isArray(patrolAction.moving?.[0]) ? patrolAction.moving[0] : null;
+        if (movingSpan && Number.isInteger(movingSpan[0])) {
+          player.play(snapshot.patrol.actionId, {
+            loop: true,
+            loopStart: movingSpan[0],
+            loopEnd: Number.isInteger(movingSpan[1]) ? movingSpan[1] : null,
+            initialFrame: movingSpan[0],
+            allowIntro: false,
+          });
+        } else if (snapshot.patrol.phase === "wandering" || snapshot.patrol.phase === "returning") {
+          player.play(snapshot.patrol.actionId, {
+            loop: true,
+            loopStart: 22,
+            loopEnd: 89,
+            initialFrame: 0,
+            allowIntro: true,
+          });
+        } else {
+          player.play(snapshot.patrol.actionId, { loop: true });
+        }
+        return;
+      }
+      if (patrolOneShotPhase !== snapshot.patrol.phase) {
+        patrolOneShotPhase = snapshot.patrol.phase;
+        triggerOneShot(snapshot.patrol.actionId, { priority: "patrol", withAudio: false });
+        return;
+      }
+      if (activeOneShot?.priority === "patrol") return;
+    } else {
+      patrolOneShotPhase = null;
+      if (activeOneShot?.priority === "patrol") {
+        oneShotToken++;
+        activeOneShot = null;
+      }
+    }
+
     if (activeOneShot) {
       if (["thinking", "error"].includes(snapshot.state) && activeOneShot.priority !== "manual" && activeOneShot.priority !== "wake") {
         oneShotToken++;
@@ -431,6 +542,7 @@
     player.playOnce(actionId, () => {
       if (oneShotToken !== token) return;
       activeOneShot = null;
+      currentIdleTheater = null;
       if (mascot.dataset.expression) {
         delete mascot.dataset.expression;
         talkState = null;
@@ -471,6 +583,7 @@
     if (temporary) {
       $("title").textContent = temporary.title;
       $("value").hidden = false;
+      $("value").classList.toggle("agy-phrase", Boolean(temporary.phrase));
       $("value").textContent = temporary.body;
       $("detail").hidden = !temporary.detail;
       $("detail").textContent = temporary.detail || "";
@@ -627,6 +740,7 @@
     pendingAiToastReveal = false;
     clearTimeout(aiToastHideAnim);
     toast.dataset.open = "false";
+    $("ai-toast-composer").hidden = true;
     aiToastHideAnim = setTimeout(() => {
       if (toast.dataset.open !== "true") toast.hidden = true;
     }, snapshot?.settings?.reducedMotion ? 0 : 180);
@@ -635,6 +749,7 @@
   function armAiToast(durationMs = aiToastLastState?.durationMs || 14000) {
     clearTimeout(aiToastTimer);
     if (isHostSuspended()) return;
+    if (aiAsking || !$("ai-toast-composer").hidden || document.activeElement === $("ai-toast-input")) return;
     if (durationMs > 0) {
       aiToastTimer = setTimeout(hideAiToast, durationMs);
     }
@@ -646,7 +761,7 @@
     }
   }
 
-  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000, withCue = true } = {}) {
+  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000, withCue = true, keepComposer = false } = {}) {
     const toast = $("ai-toast");
     if (!toast || !text) return;
     clearTimeout(aiToastHideAnim);
@@ -664,6 +779,10 @@
     badge.hidden = !moodText;
     $("ai-toast-body").textContent = text;
     $("ai-toast-meta").textContent = meta || snapshot?.settings?.aiModel || "AI 伴侣";
+    const aiOn = Boolean(snapshot?.settings?.aiEnabled);
+    $("ai-toast-reply").hidden = !aiOn;
+    $("ai-toast-open").hidden = !aiOn;
+    $("ai-toast-composer").hidden = !(aiOn && keepComposer);
     toast.hidden = false;
     positionAiToast();
     void toast.offsetWidth;
@@ -679,9 +798,10 @@
     }
   }
 
-  function message(title, body, detail = "", ms = 4500, meta = "") {
+  function message(title, body, detail = "", ms = 4500, meta = "", { phrase = false } = {}) {
+    if (!$("ai-toast").hidden) hideAiToast();
     clearTimeout(timeout);
-    temporary = { title, body, detail, meta };
+    temporary = { title, body, detail, meta, phrase };
     closed = false;
     render();
     if (ms > 0) {
@@ -692,25 +812,34 @@
     }
   }
 
-  async function submitAI() {
-    if (aiAsking) return;
-    const question = $("ai-input").value.trim();
+  async function submitAI(inputEl = $("ai-input"), { fromToast = false } = {}) {
+    if (aiAsking || !inputEl) return;
+    const question = inputEl.value.trim();
     if (!question) return;
     aiAsking = true;
     markUserInteraction();
     clearTimeout(autoHide);
+    clearTimeout(aiToastTimer);
+    if (fromToast) {
+      $("ai-toast-send").disabled = true;
+      $("ai-toast-meta").textContent = "本喵正在想怎么回你…";
+    }
     render();
     try {
       const res = await api.aiAsk({ question });
       if (res?.ok && res.reply) {
-        $("ai-input").value = "";
+        inputEl.value = "";
         applyMoodReaction(res.reply.mood, false);
         showAiToast({
           title: "✦ 星语 · AI 回复",
           text: res.reply.text,
           mood: res.reply.mood,
           meta: formatReplyModelMeta(res.reply),
+          keepComposer: fromToast,
         });
+        if (fromToast) {
+          setTimeout(() => $("ai-toast-input")?.focus(), 20);
+        }
       } else if (res?.error) {
         showAiToast({
           title: "✦ 星语 · 提示",
@@ -719,16 +848,48 @@
           meta: "请求未成功",
           durationMs: 7000,
           withCue: false,
+          keepComposer: fromToast,
         });
       }
     } finally {
       aiAsking = false;
+      $("ai-toast-send").disabled = false;
       armBubble();
+      armAiToast();
       render();
     }
   }
 
+  function openAiToastComposer() {
+    if ($("ai-toast").hidden || !snapshot?.settings?.aiEnabled) return;
+    markUserInteraction();
+    clearTimeout(aiToastTimer);
+    const composer = $("ai-toast-composer");
+    const willOpen = composer.hidden;
+    composer.hidden = !willOpen;
+    if (willOpen) {
+      api.focusWindow?.();
+      setTimeout(() => $("ai-toast-input")?.focus(), 20);
+    } else {
+      armAiToast();
+    }
+  }
+
   $("ai-toast-close").onclick = hideAiToast;
+  $("ai-toast-reply").onclick = openAiToastComposer;
+  $("ai-toast-send").onclick = () => submitAI($("ai-toast-input"), { fromToast: true });
+  $("ai-toast-input").addEventListener("pointerdown", () => api.focusWindow?.());
+  $("ai-toast-input").addEventListener("focus", () => clearTimeout(aiToastTimer));
+  $("ai-toast-input").addEventListener("blur", () => armAiToast());
+  $("ai-toast-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitAI($("ai-toast-input"), { fromToast: true });
+    } else if (e.key === "Escape") {
+      $("ai-toast-composer").hidden = true;
+      armAiToast();
+    }
+  });
   $("ai-toast-open").onclick = () => {
     markUserInteraction();
     hideAiToast();
@@ -740,6 +901,7 @@
     api.save({ bubblePage: "ai", bubbleOn: true });
     armBubble();
     render();
+    api.focusWindow?.();
     setTimeout(() => $("ai-input")?.focus(), 40);
   };
   $("ai-toast").addEventListener("pointerenter", () => clearTimeout(aiToastTimer));
@@ -747,13 +909,14 @@
     if (!$("ai-toast").hidden && $("ai-toast").dataset.open === "true") armAiToast();
   });
 
-  $("ai-send").onclick = submitAI;
+  $("ai-send").onclick = () => submitAI($("ai-input"), { fromToast: false });
+  $("ai-input").addEventListener("pointerdown", () => api.focusWindow?.());
   $("ai-input").addEventListener("focus", () => clearTimeout(autoHide));
   $("ai-input").addEventListener("blur", armBubble);
   $("ai-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      submitAI();
+      submitAI($("ai-input"), { fromToast: false });
     }
   });
 
@@ -808,6 +971,7 @@
   }
 
   function activate() {
+    if (!$("ai-toast").hidden) hideAiToast();
     if (selected === "ai") {
       closed = false;
       armBubble();
@@ -822,7 +986,8 @@
     closed = false;
     armBubble();
     talkState = snapshot.persistentState || snapshot.state;
-    talkLine = personality.say(talkState === "offline" ? "idle" : talkState);
+    const lineKey = currentIdleTheater || (talkState === "offline" ? "idle" : talkState);
+    talkLine = personality.say(lineKey);
     render();
   }
 
@@ -864,12 +1029,19 @@
     const now = Date.now();
     hoverCount = now - hoverTime < 250 ? hoverCount + 1 : 1;
     hoverTime = now;
-    if (hoverCount > 16 && now - petAt > 12000) {
+    const hoverRegion = detectRegion(e.clientX, e.clientY);
+    const isSulkHead = Boolean(interactionMood?.sulking && hoverRegion === "head");
+    const needCount = isSulkHead ? 5 : 10;
+    const needCooldown = isSulkHead ? 1200 : 12000;
+    if (hoverCount >= needCount && now - petAt > needCooldown) {
       hoverCount = 0;
       petAt = now;
       markUserInteraction();
       api.pointer("pet");
-      if (!activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
+      const petOutcome = snapshot?.settings?.easterEggs !== false && interactionMood ? interactionMood.recordPet() : null;
+      if (petOutcome?.kind === "soothed") {
+        presentTheaterOutcome(petOutcome, { playAction: true });
+      } else if (!activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
         triggerOneShot(pickPoolAction("petting"), { priority: "petting", withAudio: true });
       }
     }
@@ -891,15 +1063,34 @@
     const result = await api.pointer(cancel ? "cancel" : "up");
     animatePress(false);
     play("release");
+    if (!cancel) markUserInteraction();
     if (!result?.moved && !cancel) {
-      markUserInteraction();
       const streak = trackClickStreak();
       const region = detectRegion(pt.clientX, pt.clientY);
-      activate();
-      if (maybePlayWakeTransition(true)) return;
-      const egg = reaction(false, true);
-      if (!egg && streak >= 3) {
+      if (maybePlayWakeTransition(true)) {
+        const wokeOutcome = interactionMood ? interactionMood.recordPoke({ region, wasSleeping: true, streak }) : null;
+        if (snapshot?.settings?.easterEggs !== false && wokeOutcome) {
+          presentTheaterOutcome(wokeOutcome, { playAction: false });
+        } else {
+          activate();
+        }
+        return;
+      }
+      const outcome = snapshot?.settings?.easterEggs !== false && interactionMood
+        ? interactionMood.recordPoke({ region, wasSleeping: false, streak })
+        : null;
+      if (outcome && (outcome.kind === "sulking" || outcome.kind === "soothed")) {
         clickStreak = 0;
+        presentTheaterOutcome(outcome, { playAction: true });
+        return;
+      }
+      activate();
+      const egg = reaction(false, true);
+      if (outcome?.kind === "talent" && !egg) {
+        presentTheaterOutcome(outcome, { playAction: true });
+        return;
+      }
+      if (!egg && streak === 3) {
         triggerOneShot(pickPoolAction("petting"), { priority: "click", withAudio: true });
         return;
       }
@@ -956,6 +1147,7 @@
     }
     if (!data.settings.easterEggs || !["idle", "offline", "pressed", "release"].includes(data.state)) {
       stopReaction();
+      if (!data.settings.easterEggs) interactionMood?.resetMood();
     }
     if (
       prev &&
@@ -975,6 +1167,18 @@
       if (data.state === "thinking") scheduleWorkRotation();
       else clearWorkTimers();
     }
+    if (
+      data.state === "thinking" ||
+      (prev?.state === "thinking" && data.state !== "thinking") ||
+      (prev?.patrol?.phase && !data.patrol) ||
+      (wasSuspended && !isHostSuspended(data)) ||
+      (prev?.visibility?.hostFocused === false && data.visibility?.hostFocused !== false)
+    ) {
+      markUserInteraction();
+    }
+    if (data.settings?.awayPatrolOn !== false && !data.settings?.reducedMotion && isHostSuspended(data)) {
+      player.preload("被吓一跳");
+    }
     render();
     if (wasSuspended && !isHostSuspended(data) && !$("ai-toast").hidden && $("ai-toast").dataset.open === "true") {
       positionAiToast();
@@ -987,8 +1191,11 @@
   });
 
   api.onStep((step) => {
-    if (!step.historical && !activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
-      triggerOneShot(pickPoolAction("success"), { priority: "step", withAudio: false });
+    if (!step.historical) {
+      markUserInteraction();
+      if (!activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
+        triggerOneShot(pickPoolAction("success"), { priority: "step", withAudio: false });
+      }
     }
     if (!closed && snapshot?.settings.turnCostOn) {
       message(
@@ -1003,9 +1210,16 @@
 
   api.onAiReply((reply) => {
     if (!reply?.text || (!snapshot?.settings.aiEnabled && !reply.sourceTitle)) return;
+    markUserInteraction();
     applyMoodReaction(reply.mood, false);
     const modelLabel = formatReplyModelMeta(reply);
-    const defaultTitle = reply.trigger === "away-nudge" ? "✦ 星语 · 欢迎回来" : "✦ 星语 · 主动搭话";
+    const triggerTitles = {
+      "away-nudge": "✦ 星语 · 欢迎回来",
+      "late-night-care": "✦ 星语 · 熬夜查岗",
+      "work-break-care": "✦ 星语 · 喝水休息",
+      "app-switch-tease": "✦ 星语 · 抓到摸鱼",
+    };
+    const defaultTitle = triggerTitles[reply.trigger] || "✦ 星语 · 主动搭话";
     showAiToast({
       title: reply.sourceTitle || defaultTitle,
       text: reply.text,
@@ -1017,6 +1231,7 @@
 
   function reaction(manual = false, clicked = false) {
     if (!snapshot || !personality) return null;
+    if (!manual && !clicked && mascot.dataset.action === IdlePolicy?.SLEEP_ACTION_ID) return null;
     const kind = personality.reaction(
       {
         enabled: snapshot.settings.easterEggs,
@@ -1053,15 +1268,30 @@
   });
   api.onAction((payload) => {
     if (payload?.actionId) {
-      markUserInteraction();
-      triggerOneShot(payload.actionId, { priority: "manual", withAudio: true });
+      const isManual = payload.priority !== "desktop";
+      if (isManual) markUserInteraction();
+      triggerOneShot(payload.actionId, {
+        priority: payload.priority || "manual",
+        withAudio: payload.withAudio !== undefined ? Boolean(payload.withAudio) : true,
+      });
     }
   });
   api.onForceRepaint(() => player.drawCurrentFrame());
+  api.onPatrolPose?.((pose) => {
+    if (!snapshot || !pose) return;
+    snapshot.artShift = pose.artShift;
+    snapshot.facing = pose.facing || snapshot.facing;
+    snapshot.patrol = pose.patrol;
+    mascot.style.setProperty("--agy-shift", (pose.artShift || 0) + "px");
+    mascot.dataset.facing = snapshot.facing || "left";
+    if (!$("ai-toast").hidden) positionAiToast();
+    syncSprite();
+  });
 
   const ambient = setInterval(() => reaction(false, false), 30000);
   [snapshot, character] = await Promise.all([api.get(), api.character()]);
   personality = new window.StarPersonality(snapshot.dialogue);
+  interactionMood = window.StarInteractionMood ? new window.StarInteractionMood() : null;
   selected = snapshot.settings.bubblePage;
   if (character) {
     player.setCatalog(character.actionsById, { idleAnimationId: character.idleAnimationId });

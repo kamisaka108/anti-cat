@@ -20,7 +20,11 @@
 <section class="agy-ai-toast interactive" id="ai-toast" role="status" aria-live="polite" hidden data-point="right">
   <div class="agy-ai-toast__head"><span id="ai-toast-title">✦ 星语回复</span><div class="agy-ai-toast__head-right"><span class="agy-ai-toast__badge" id="ai-toast-mood" hidden></span><button id="ai-toast-close" type="button" aria-label="关闭回复提示">×</button></div></div>
   <div class="agy-ai-toast__body" id="ai-toast-body"></div>
-  <div class="agy-ai-toast__foot"><span id="ai-toast-meta">AI 伴侣</span><button id="ai-toast-open" type="button">继续聊 ›</button></div>
+  <div class="agy-ai-toast__composer" id="ai-toast-composer" hidden>
+    <input id="ai-toast-input" type="text" maxlength="200" placeholder="顺着这句继续聊…" aria-label="在回复气泡中继续向 AI 猫娘提问">
+    <button id="ai-toast-send" type="button">发</button>
+  </div>
+  <div class="agy-ai-toast__foot"><span id="ai-toast-meta">AI 伴侣</span><div class="agy-ai-toast__actions"><button id="ai-toast-reply" type="button">接着聊</button><button id="ai-toast-open" type="button">对话页 ›</button></div></div>
 </section>
 <div class="agy-motion interactive" id="motion" tabindex="0" role="button" aria-label="猫娘，点击互动或拖动移动"><div class="agy-face">
 <canvas id="sprite-canvas" class="agy-canvas" width="640" height="360" aria-label="Gemini 猫娘动画"></canvas>

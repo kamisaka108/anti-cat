@@ -27,7 +27,7 @@ function buildSystemPrompt(customPersona = "") {
     : DEFAULT_PERSONA;
   return [
     personaLine,
-    "请根据本机压缩后的工作上下文、前台窗口标题或用户提问，用简短自然、富有情绪价值的 1~2 句中文回应（不超过 65 个字）。",
+    "请自然结合[陪伴记忆]、本机工作上下文、前台窗口或关怀场景（如熬夜/久坐/摸鱼切屏），用简短可爱、富含情绪价值的 1~2 句中文回应（不超过 65 个字）。",
     "如需联动表情动作，请在末尾追加一个标签：[mood:proud]、[mood:thinking]、[mood:shy]、[mood:worry] 或 [mood:idle]。",
   ].join("\n");
 }
