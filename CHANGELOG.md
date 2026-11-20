@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.5.1 · 拎起炸毛抗议交互、对话去模板与网络快失败优化 / 2026-11-20
+
+- **拎起“炸毛抗议”与松手轻压反馈（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[sprite-player.js](Antigravity-Cat-Widget/src/renderer/sprite-player.js)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json)）**：
+  - 鼠标悬停/按下即预解码 `被鼠标拖拽悬空反馈` 精灵表，拖拽阈值由 `8px` 收紧至 `4px`，拎起直接跳过 `0~23` 站立前摇从第 `24` 帧进入 `[24..92]` 悬空循环，实现零延迟跟手响应。
+  - 新增纯 CSS/内联 SVG 的零常驻开销 `.agy-drag-fx` 炸毛抗议浮层（生气井字青筋、汗滴与 6 句傲娇抗议小字标签，非拖拽态 `display: none`，不受朝向镜像翻转影响，并遵循彩蛋开关）。
+  - 为 `SpritePlayer` 新增 `endFrame` 单次动作截断支持；松手落地播放约 3 秒静音 `原地重力下蹲压缩`（`withAudio: false, endFrame: 36`）；强化 `stopActionAudio()` 并在进入/退出/取消拖拽与截断动作结束时立即切断残留音轨，同时为拎起语音增加 `4.5s` 节流冷却，彻底消除连续抓放音频排队叠播。
+- **AI 对话按意图解耦上下文、反模板化与时钟防幻觉（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[transcript-adapter.cjs](Antigravity-Cat-Widget/src/adapters/transcript-adapter.cjs)）**：
+  - 纯日常闲聊不再硬塞白天钟点、跨会话 IDE 任务或工具列表，仅在用户问及时间/夜间（22:00–06:00）/熬夜关怀时注入精确 `本地时间=HH:mm`，在问及代码/报错/任务或 `task-complete`/`task-error` 时附带 `主人IDE任务`，避免“每句强制报时模板”与串台把其他 IDE 会话内容当成猫猫自己干的事。
+  - 系统提示词加入反模板化与平时不主动报时约束，且在自定义人设下不再强制覆盖默认名字前缀；`TranscriptAdapter.scan()` 改为从旧到新扫描并优先提取 `<USER_REQUEST>`，防止旧会话覆盖最新上下文。
+- **网络异常中文直译快失败与设置面板精简（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)）**：
+  - 新增 `classifyNetworkError`，将 `net::ERR_*` 与代理/断网/超时错误直译为清晰中文提示并在首个网络错误即刻失败（不浪费时间级联顺延，也不污染各模型冷却窗口）。
+  - 设置页「AI 陪伴伴侣（纯聊天 · 哨兵低耗模式）」更名为 **「AI 伴侣设定」**，并精简移除「动作轮播与后台提醒」「AI 伴侣设定」「气泡与用量」「猫娘彩蛋」4 处板块内的说明小字。
+- **测试与验收**：单元测试扩充至 **77 项**全绿，并通过 Electron 端到端运行时校验 `npm run verify:runtime`。
+
 ## 1.5.0 · 轻量陪伴记忆、主动关怀、情绪小剧场、离开巡逻捣乱与气泡内联追问 / 2026-11-19
 
 - **P0-1 · 轻量本地陪伴记忆与多场景主动关怀（[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[screen-sense.cjs](Antigravity-Cat-Widget/src/adapters/screen-sense.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)）**：

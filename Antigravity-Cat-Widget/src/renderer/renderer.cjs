@@ -32,6 +32,8 @@
   let interactionMood;
   let currentIdleTheater = null;
   let patrolOneShotPhase = null;
+  let wasDraggedState = false;
+  let lastDragVoiceAt = 0;
   let talkState;
   let talkLine;
   let eggTimer;
@@ -118,8 +120,10 @@
   function stopActionAudio() {
     actionAudioToken++;
     if (actionSound) {
+      actionSound.onended = null;
       actionSound.pause();
       actionSound.currentTime = 0;
+      actionSound.src = "";
       actionSound = null;
     }
   }
@@ -433,15 +437,38 @@
     }
 
     if (snapshot.state === "dragged") {
+      const enteringDrag = !wasDraggedState;
+      wasDraggedState = true;
       if (activeOneShot) {
         oneShotToken++;
         activeOneShot = null;
-        stopActionAudio();
       }
       const dragId = character.dragAnimationId || character.idleAnimationId;
+      const dragAction = character.actionsById?.[dragId];
       mascot.dataset.action = dragId;
-      player.play(dragId, { loop: true });
+      player.play(dragId, {
+        loop: true,
+        loopStart: 24,
+        loopEnd: 92,
+        initialFrame: 24,
+        allowIntro: false,
+      });
+      if (enteringDrag) {
+        stopActionAudio();
+        const tagEl = $("drag-fx-tag");
+        if (tagEl && personality) tagEl.textContent = personality.say("dragged");
+        if (dragAction?.audioUrl && Date.now() - lastDragVoiceAt > 4500) {
+          lastDragVoiceAt = Date.now();
+          playActionAudio(dragAction.audioUrl);
+        }
+        if (character.actionsById?.["原地重力下蹲压缩"]) {
+          player.preload("原地重力下蹲压缩");
+        }
+      }
       return;
+    }
+    if (wasDraggedState) {
+      wasDraggedState = false;
     }
 
     if (snapshot.patrol?.actionId && character.actionsById[snapshot.patrol.actionId]) {
@@ -530,7 +557,7 @@
     }
   }
 
-  function triggerOneShot(actionId, { priority = "normal", withAudio = true, expression = null } = {}) {
+  function triggerOneShot(actionId, { priority = "normal", withAudio = true, expression = null, endFrame = null } = {}) {
     const action = character?.actionsById?.[actionId];
     if (!action) return false;
     const token = ++oneShotToken;
@@ -539,17 +566,22 @@
     if (withAudio && action.audioUrl) playActionAudio(action.audioUrl);
     else stopActionAudio();
 
-    player.playOnce(actionId, () => {
-      if (oneShotToken !== token) return;
-      activeOneShot = null;
-      currentIdleTheater = null;
-      if (mascot.dataset.expression) {
-        delete mascot.dataset.expression;
-        talkState = null;
-        render();
-      }
-      syncSprite();
-    });
+    player.playOnce(
+      actionId,
+      () => {
+        if (oneShotToken !== token) return;
+        activeOneShot = null;
+        currentIdleTheater = null;
+        if (endFrame !== null) stopActionAudio();
+        if (mascot.dataset.expression) {
+          delete mascot.dataset.expression;
+          talkState = null;
+          render();
+        }
+        syncSprite();
+      },
+      { endFrame }
+    );
     return true;
   }
 
@@ -572,6 +604,7 @@
     mascot.dataset.dock = snapshot.dockSide || "";
     mascot.dataset.facing = snapshot.facing || "left";
     mascot.dataset.reducedMotion = String(s.reducedMotion);
+    mascot.dataset.eggs = String(s.easterEggs !== false);
     syncSprite();
 
     bubbleVisibility(!closed && s.bubbleOn);
@@ -1001,9 +1034,18 @@
     render();
   }
 
+  motion.addEventListener("pointerenter", () => {
+    if (character?.dragAnimationId && !snapshot?.settings?.reducedMotion) {
+      player.preload(character.dragAnimationId);
+    }
+  });
+
   motion.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     markUserInteraction();
+    if (character?.dragAnimationId && !snapshot?.settings?.reducedMotion) {
+      player.preload(character.dragAnimationId);
+    }
     pointer = {
       id: e.pointerId,
       x: e.screenX,
@@ -1022,7 +1064,7 @@
     if (pointer) {
       pointer.clientX = e.clientX;
       pointer.clientY = e.clientY;
-      if (Math.hypot(e.screenX - pointer.x, e.screenY - pointer.y) > 8) pointer.moved = true;
+      if (Math.hypot(e.screenX - pointer.x, e.screenY - pointer.y) > 4) pointer.moved = true;
       api.pointer({ action: "move", point: { x: e.screenX, y: e.screenY } });
       return;
     }
@@ -1064,6 +1106,25 @@
     animatePress(false);
     play("release");
     if (!cancel) markUserInteraction();
+    if (result?.moved && !cancel) {
+      stopActionAudio();
+      if (
+        !snapshot?.settings?.reducedMotion &&
+        snapshot?.settings?.easterEggs !== false &&
+        character?.actionsById?.["原地重力下蹲压缩"] &&
+        ["idle", "offline", "warning"].includes(snapshot?.persistentState)
+      ) {
+        triggerOneShot("原地重力下蹲压缩", {
+          priority: "drag-drop",
+          withAudio: false,
+          endFrame: 36,
+        });
+      }
+      return;
+    }
+    if (cancel && wasDraggedState) {
+      stopActionAudio();
+    }
     if (!result?.moved && !cancel) {
       const streak = trackClickStreak();
       const region = detectRegion(pt.clientX, pt.clientY);
@@ -1094,7 +1155,7 @@
         triggerOneShot(pickPoolAction("petting"), { priority: "click", withAudio: true });
         return;
       }
-      if (!egg && (!activeOneShot || Date.now() - activeOneShot.startedAt > 1500)) {
+      if (!egg && (!activeOneShot || activeOneShot.priority === "drag-drop" || Date.now() - activeOneShot.startedAt > 1500)) {
         const pool = region === "head" ? "clickHead" : region === "body" ? "clickBody" : "clickDefault";
         triggerOneShot(pickPoolAction(pool), { priority: "click", withAudio: true });
       }

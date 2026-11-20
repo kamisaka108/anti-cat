@@ -835,7 +835,7 @@ if (!app.requestSingleInstanceLock()) {
     const dx = p.x - drag.point.x;
     const dy = p.y - drag.point.y;
     drag.last = p;
-    if (!drag.moved && Math.hypot(dx, dy) <= 8) return;
+    if (!drag.moved && Math.hypot(dx, dy) <= 4) return;
     if (!drag.moved) {
       drag.moved = true;
       sm.handleDragStart();

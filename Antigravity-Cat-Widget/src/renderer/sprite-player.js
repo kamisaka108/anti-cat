@@ -20,14 +20,17 @@
     frameIndex,
     elapsedFrames,
     totalFrames,
-    { loop = true, loopStart = 0, loopEnd = null, allowIntro = false } = {}
+    { loop = true, loopStart = 0, loopEnd = null, allowIntro = false, endFrame = null } = {}
   ) {
     const total = Math.max(1, totalFrames || 120);
     const step = Math.max(1, elapsedFrames || 1);
     const minFrame = loop ? Math.max(0, Math.min(total - 1, Number.isInteger(loopStart) ? loopStart : 0)) : 0;
-    const maxFrame =
-      loop && Number.isInteger(loopEnd) && loopEnd >= minFrame
+    const maxFrame = loop
+      ? Number.isInteger(loopEnd) && loopEnd >= minFrame
         ? Math.min(total - 1, loopEnd)
+        : total - 1
+      : Number.isInteger(endFrame) && endFrame >= 0
+        ? Math.min(total - 1, endFrame)
         : total - 1;
     const span = Math.max(1, maxFrame - minFrame + 1);
     const nextFrame = frameIndex + step;
@@ -35,7 +38,7 @@
       if (loop) {
         return { frameIndex: minFrame + ((nextFrame - maxFrame - 1) % span), completed: false };
       }
-      return { frameIndex: total - 1, completed: true };
+      return { frameIndex: maxFrame, completed: true };
     }
     return { frameIndex: loop && !allowIntro && nextFrame < minFrame ? minFrame : nextFrame, completed: false };
   }
@@ -60,6 +63,7 @@
       this.loopStart = 0;
       this.loopEnd = null;
       this.allowIntro = false;
+      this.oneShotEndFrame = null;
       this.currentOnComplete = null;
       this.frameIndex = 0;
       this.lastTickAt = 0;
@@ -203,7 +207,16 @@
 
     async play(
       actionId,
-      { loop = true, reset = false, loopStart = 0, loopEnd = null, initialFrame = null, allowIntro = false, onComplete = null } = {}
+      {
+        loop = true,
+        reset = false,
+        loopStart = 0,
+        loopEnd = null,
+        initialFrame = null,
+        allowIntro = false,
+        endFrame = null,
+        onComplete = null,
+      } = {}
     ) {
       if (this.destroyed) return false;
       const action = this.actionsById.get(actionId);
@@ -216,6 +229,7 @@
       const cleanStart = loop && Number.isInteger(loopStart) && loopStart >= 0 && loopStart < totalFrames ? loopStart : 0;
       const cleanEnd = loop && Number.isInteger(loopEnd) && loopEnd >= cleanStart && loopEnd < totalFrames ? loopEnd : null;
       const cleanAllowIntro = Boolean(loop && allowIntro);
+      const cleanOneShotEnd = !loop && Number.isInteger(endFrame) && endFrame >= 0 && endFrame < totalFrames ? endFrame : null;
       const startAt = Number.isInteger(initialFrame) && initialFrame >= 0 && initialFrame < totalFrames ? initialFrame : cleanStart;
 
       if (
@@ -224,6 +238,7 @@
         this.loopStart === cleanStart &&
         this.loopEnd === cleanEnd &&
         this.allowIntro === cleanAllowIntro &&
+        this.oneShotEndFrame === cleanOneShotEnd &&
         !reset
       ) {
         this.currentOnComplete = onComplete;
@@ -250,6 +265,7 @@
         this.loopStart = cleanStart;
         this.loopEnd = cleanEnd;
         this.allowIntro = cleanAllowIntro;
+        this.oneShotEndFrame = cleanOneShotEnd;
         this.frameIndex = startAt;
         this.lastTickAt = performance.now();
         this.canvas.dataset.action = action.id;
@@ -278,8 +294,8 @@
       return run;
     }
 
-    playOnce(actionId, onComplete = null) {
-      return this.play(actionId, { loop: false, reset: true, onComplete });
+    playOnce(actionId, onComplete = null, { endFrame = null } = {}) {
+      return this.play(actionId, { loop: false, reset: true, endFrame, onComplete });
     }
 
     drawCurrentFrame() {
@@ -323,6 +339,7 @@
           loopStart: this.loopStart,
           loopEnd: this.loopEnd,
           allowIntro: this.allowIntro,
+          endFrame: this.oneShotEndFrame,
         });
         this.frameIndex = stepResult.frameIndex;
         this.drawCurrentFrame();

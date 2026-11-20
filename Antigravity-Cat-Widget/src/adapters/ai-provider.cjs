@@ -23,11 +23,13 @@ function resolveGeminiThinkingConfig(modelId) {
 function buildSystemPrompt(customPersona = "") {
   const cleanedPersona = typeof customPersona === "string" ? customPersona.trim().slice(0, 320) : "";
   const personaLine = cleanedPersona
-    ? `你是“星语”（桌面星空猫娘伴侣），请严格按以下人设与说话口吻回应：${cleanedPersona}`
+    ? `作为用户的桌面猫娘伴侣，请严格按以下人设与说话口吻回应：\n${cleanedPersona}`
     : DEFAULT_PERSONA;
   return [
     personaLine,
-    "请自然结合[陪伴记忆]、本机工作上下文、前台窗口或关怀场景（如熬夜/久坐/摸鱼切屏），用简短可爱、富含情绪价值的 1~2 句中文回应（不超过 65 个字）。",
+    "用简短自然、富含情绪价值的 1~2 句中文回应（不超过 65 个字），每次自然变化语气与表达，不要套用固定模板或重复上一轮句式。",
+    "用户日常闲聊时请直接顺着用户说的话自然接梗互动；附带的[陪伴记忆]或[背景参考]仅在与当前话题相关时自然参考，无关时不要硬扯，也不要把主人在 IDE 里做的工作当成你自己完成的。",
+    "平时不要主动报时；只有当用户问及时间，或处于深夜/关怀提醒且上下文给出了「本地时间」时，才可自然提及且必须严格按该时间说，严禁自行编造或估算错误时间。",
     "如需联动表情动作，请在末尾追加一个标签：[mood:proud]、[mood:thinking]、[mood:shy]、[mood:worry] 或 [mood:idle]。",
   ].join("\n");
 }
@@ -100,6 +102,38 @@ function createHttpError(status, provider, bodyText = "", headers = null) {
   const retryMs = parseRetryAfterMs(bodyText, headers);
   if (retryMs) err.retryAfterMs = retryMs;
   return err;
+}
+
+function classifyNetworkError(err, provider = "AI 接口") {
+  const rawMsg = String(err?.message || "");
+  const causeCode = String(err?.cause?.code || err?.code || "");
+  const netMatch = rawMsg.match(/net::(ERR_[A-Z0-9_]+)/i);
+  const code = netMatch ? `net::${netMatch[1].toUpperCase()}` : causeCode;
+  const upper = `${rawMsg} ${causeCode}`.toUpperCase();
+
+  const isNet =
+    Boolean(netMatch) ||
+    /FETCH FAILED|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|ERR_PROXY|ERR_TUNNEL|ERR_SOCKS|ERR_TIMED_OUT|ERR_CONNECTION|ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_SSL|ERR_CERT/i.test(
+      upper
+    );
+  if (!isNet) return null;
+
+  let text;
+  if (/ERR_PROXY|ERR_TUNNEL|ERR_SOCKS/.test(upper)) {
+    text = `连接 ${provider} 代理失败，请检查当前代理节点或开关${code ? ` (${code})` : ""}`;
+  } else if (/ERR_TIMED_OUT|ERR_CONNECTION_TIMED_OUT|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/.test(upper)) {
+    text = `连接 ${provider} 网络/代理超时，请检查当前代理节点${code ? ` (${code})` : ""}`;
+  } else if (/ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_NETWORK_CHANGED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH/.test(upper)) {
+    text = `网络连接异常或域名无法解析，请检查网络与代理设置${code ? ` (${code})` : ""}`;
+  } else if (/ERR_CERT|ERR_SSL|UNABLE_TO_VERIFY|CERT_/.test(upper)) {
+    text = `与 ${provider} 建立安全连接失败，请检查代理证书或系统时间${code ? ` (${code})` : ""}`;
+  } else {
+    text = `与 ${provider} 的连接已断开，请检查代理节点或网络状态${code ? ` (${code})` : ""}`;
+  }
+  const wrapped = new Error(text);
+  wrapped.isNetworkError = true;
+  wrapped.networkCode = code || null;
+  return wrapped;
 }
 
 function resolveDefaultFetch() {
@@ -188,6 +222,8 @@ async function callGeminiAIStudio({
         timeoutErr.isTimeout = true;
         throw timeoutErr;
       }
+      const netErr = classifyNetworkError(err, "AI Studio");
+      if (netErr) throw netErr;
       throw err;
     } finally {
       clearTimeout(timer);
@@ -233,8 +269,12 @@ async function callOllama({
   } catch (err) {
     if (err.name === "AbortError") throw new Error("本地 Ollama 响应超时");
     if (String(err.message).includes("fetch failed") || err.code === "ECONNREFUSED") {
-      throw new Error("未连接到本地 Ollama（请确认 Ollama 正在运行）");
+      const offlineErr = new Error("未连接到本地 Ollama（请确认 Ollama 正在运行）");
+      offlineErr.isNetworkError = true;
+      throw offlineErr;
     }
+    const netErr = classifyNetworkError(err, "本地 Ollama");
+    if (netErr) throw netErr;
     throw err;
   } finally {
     clearTimeout(timer);
@@ -291,6 +331,8 @@ async function callOpenAICompatible({
     return { ...parseMoodReply(raw), model };
   } catch (err) {
     if (err.name === "AbortError") throw new Error("模型接口响应超时");
+    const netErr = classifyNetworkError(err, "OpenAI 兼容接口");
+    if (netErr) throw netErr;
     throw err;
   } finally {
     clearTimeout(timer);
@@ -310,6 +352,7 @@ module.exports = {
   buildSystemPrompt,
   isGemini4Model,
   parseMoodReply,
+  classifyNetworkError,
   generatePetReply,
   callGeminiAIStudio,
   callOllama,

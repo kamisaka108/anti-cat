@@ -211,6 +211,34 @@ class AISentinel {
   }
 }
 
+const TIME_INTENT_RE =
+  /(?:几点|时间|钟点|多晚|太晚|很晚|早安|午安|晚安|早上好|中午好|下午好|晚上好|深夜|凌晨|熬夜|睡觉|困了|吃[早午晚夜]?饭|早饭|午饭|晚饭|宵夜|几点钟)/;
+const WORK_INTENT_RE =
+  /(?:代码|报错|错误|bug|任务|进度|项目|插件|文档|readme|窗口|屏幕|在干嘛|干什么|干嘛|写什么|工作|调试|测试|部署|编译)/i;
+const QUOTA_INTENT_RE = /(?:额度|配额|剩余|用量|余额|quota|还剩多少)/i;
+
+function formatLocalClock(nowInput = null) {
+  const d = nowInput instanceof Date ? nowInput : Number.isFinite(nowInput) ? new Date(nowInput) : new Date();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function isLateNightClock(nowInput = null) {
+  const d = nowInput instanceof Date ? nowInput : Number.isFinite(nowInput) ? new Date(nowInput) : new Date();
+  const h = d.getHours();
+  return h >= 22 || h < 6;
+}
+
+function detectManualIntents(userQuestion = "") {
+  const q = String(userQuestion || "");
+  return {
+    wantsTime: TIME_INTENT_RE.test(q),
+    wantsWork: WORK_INTENT_RE.test(q),
+    wantsQuota: QUOTA_INTENT_RE.test(q),
+  };
+}
+
 function buildCompactContext({
   trigger = "manual",
   userQuestion = "",
@@ -220,9 +248,44 @@ function buildCompactContext({
   awayInfo = null,
   careInfo = null,
   memoryDigest = "",
+  now = null,
 } = {}) {
+  const cleanQ = typeof userQuestion === "string" ? userQuestion.trim().slice(0, 260) : "";
+
+  if (trigger === "manual") {
+    const { wantsTime, wantsWork, wantsQuota } = detectManualIntents(cleanQ);
+    const refParts = [];
+    if (wantsTime || isLateNightClock(now)) {
+      refParts.push(`本地时间=${formatLocalClock(now)}`);
+    }
+    if (memoryDigest) refParts.push(`陪伴记忆=${memoryDigest}`);
+    if (wantsWork) {
+      if (contextSummary.userTopic) refParts.push(`主人IDE任务=${contextSummary.userTopic}`);
+      if (contextSummary.recentTools?.length) refParts.push(`工具=${contextSummary.recentTools.slice(0, 4).join(",")}`);
+      if (contextSummary.lastError) refParts.push(`最近报错=${contextSummary.lastError}`);
+      if (screenMeta?.app || screenMeta?.title) {
+        const curKind = screenMeta.activityKind || screenMeta.appKind;
+        const appTag = curKind && curKind !== "unknown" ? `${screenMeta.app}(${curKind})` : screenMeta.app;
+        refParts.push(`当前窗口=${[appTag, screenMeta.title].filter(Boolean).join(" - ")}`);
+      }
+    }
+    if (wantsQuota && typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) {
+      refParts.push(`最低额度=${Math.round(lowestQuota)}%`);
+    }
+    const baseText = cleanQ || "随便聊聊";
+    if (!refParts.length) return baseText.slice(0, 680);
+    return `${baseText}\n[背景参考：${refParts.join(" | ")}]`.slice(0, 680);
+  }
+
   const parts = [];
   parts.push(`触发=${trigger}`);
+  const isWorkTrigger = trigger === "task-complete" || trigger === "task-error";
+  const isCareClockTrigger = trigger === "late-night-care" || trigger === "work-break-care";
+
+  if (isCareClockTrigger || isLateNightClock(now)) {
+    const clockLabel = (trigger === "late-night-care" && careInfo?.timeLabel) || formatLocalClock(now);
+    parts.push(`本地时间=${clockLabel}`);
+  }
   if (trigger === "late-night-care" && careInfo) {
     parts.push(`关怀场景=深夜熬夜(${careInfo.timeLabel || "深夜"}, 连续记录=${careInfo.lateNightDays || 1}晚)`);
   } else if (trigger === "work-break-care" && careInfo) {
@@ -241,16 +304,19 @@ function buildCompactContext({
     parts.push(`离开期间去看了=${[awayTag, awayMeta.title].filter(Boolean).join(" - ")}`);
   }
   if (memoryDigest) parts.push(`陪伴记忆=${memoryDigest}`);
-  if (contextSummary.userTopic) parts.push(`最近任务=${contextSummary.userTopic}`);
-  if (contextSummary.recentTools?.length) parts.push(`工具=${contextSummary.recentTools.slice(0, 4).join(",")}`);
-  if (contextSummary.lastError) parts.push(`最近报错=${contextSummary.lastError}`);
-  if (typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) parts.push(`最低额度=${Math.round(lowestQuota)}%`);
-  if (screenMeta?.app || screenMeta?.title) {
+  if (isWorkTrigger) {
+    if (contextSummary.userTopic) parts.push(`主人IDE任务=${contextSummary.userTopic}`);
+    if (contextSummary.recentTools?.length) parts.push(`工具=${contextSummary.recentTools.slice(0, 4).join(",")}`);
+    if (contextSummary.lastError) parts.push(`最近报错=${contextSummary.lastError}`);
+  }
+  if ((trigger === "quota-low" || isWorkTrigger) && typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) {
+    parts.push(`最低额度=${Math.round(lowestQuota)}%`);
+  }
+  if ((isWorkTrigger || trigger === "away-nudge" || trigger === "app-switch-tease") && (screenMeta?.app || screenMeta?.title)) {
     const curKind = screenMeta.activityKind || screenMeta.appKind;
     const appTag = curKind && curKind !== "unknown" ? `${screenMeta.app}(${curKind})` : screenMeta.app;
     parts.push(`当前窗口=${[appTag, screenMeta.title].filter(Boolean).join(" - ")}`);
   }
-  const cleanQ = typeof userQuestion === "string" ? userQuestion.trim().slice(0, 260) : "";
   if (cleanQ) parts.push(`用户问=${cleanQ}`);
   return parts.join(" | ").slice(0, 680);
 }
@@ -318,4 +384,12 @@ class AwayTracker {
   }
 }
 
-module.exports = { AISentinel, AwayTracker, buildCompactContext, localDateKey, isWithinQuietHours, normalizeModelId };
+module.exports = {
+  AISentinel,
+  AwayTracker,
+  buildCompactContext,
+  detectManualIntents,
+  localDateKey,
+  isWithinQuietHours,
+  normalizeModelId,
+};

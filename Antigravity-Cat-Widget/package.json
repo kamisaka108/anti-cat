@@ -1,6 +1,6 @@
 {
   "name": "antigravity-cat-widget",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Desktop pet companion and quota monitoring widget for Google Antigravity",
   "main": "src/main/index.cjs",
   "scripts": {

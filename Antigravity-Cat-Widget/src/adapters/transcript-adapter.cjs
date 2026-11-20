@@ -6,7 +6,9 @@ const { extractToolNames, classifyWorkKind, isWaitingForUserTool } = require("..
 
 function sanitizeBriefText(raw, maxLen = 140) {
   if (typeof raw !== "string" || !raw.trim()) return "";
-  return raw
+  const reqMatch = raw.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
+  const source = reqMatch ? reqMatch[1] : raw.replace(/<CONTEXT_SUMMARY>[\s\S]*?<\/CONTEXT_SUMMARY>/gi, " ");
+  return source
     .replace(/<\/?USER_REQUEST>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/https?:\/\/\S+/gi, "[url]")
@@ -78,7 +80,8 @@ class TranscriptAdapter extends EventEmitter {
       if (!active.has(file)) this.cursors.delete(file);
     }
 
-    for (const file of files) {
+    // Scan oldest-to-newest so ephemeralContext always reflects the most recently updated session.
+    for (const file of [...files].reverse()) {
       try {
         const stat = fs.statSync(file);
         if (!stat.isFile()) continue;

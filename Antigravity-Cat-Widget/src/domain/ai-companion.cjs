@@ -1,8 +1,9 @@
-const { AISentinel, buildCompactContext, normalizeModelId } = require("../domain/ai-sentinel.cjs");
+const { AISentinel, buildCompactContext, detectManualIntents, normalizeModelId } = require("../domain/ai-sentinel.cjs");
 const { generatePetReply, AI_STUDIO_FALLBACK_ORDER } = require("../adapters/ai-provider.cjs");
 const { ScreenSense } = require("../adapters/screen-sense.cjs");
 
 function isRetryableModelFailure(error) {
+  if (error?.isNetworkError) return false;
   if (error?.isTimeout) return true;
   const status = error?.status;
   if ([404, 429, 502, 503, 504].includes(status)) return true;
@@ -76,10 +77,15 @@ class AICompanion {
     if (isManual) this.lastError = null;
     const prevLastCallAt = this.sentinel.lastCallAt;
     try {
-      const screenMeta = settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
+      const isWorkTrigger = trigger === "task-complete" || trigger === "task-error";
+      const isAppTrigger = trigger === "away-nudge" || trigger === "app-switch-tease";
+      const wantsWorkManual = isManual && detectManualIntents(userQuestion).wantsWork;
+      const needsScreenMeta = isWorkTrigger || isAppTrigger || wantsWorkManual;
+      const screenMeta =
+        needsScreenMeta && settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
       const memoryEnabled = Boolean(this.memoryStore && settings.aiMemoryOn !== false);
       if (memoryEnabled) {
-        if (contextSummary?.userTopic) this.memoryStore.recordTopic(contextSummary.userTopic);
+        if (isWorkTrigger && contextSummary?.userTopic) this.memoryStore.recordTopic(contextSummary.userTopic);
         if (awayInfo?.awayScreenMeta) this.memoryStore.recordAppHabit(awayInfo.awayScreenMeta);
         else if (careInfo?.app && trigger === "app-switch-tease") this.memoryStore.recordAppHabit(careInfo);
       }
@@ -92,7 +98,13 @@ class AICompanion {
         lowestQuota,
         awayInfo,
         careInfo,
-        memoryDigest: memoryEnabled ? this.memoryStore.formatDigest() : "",
+        memoryDigest: memoryEnabled
+          ? this.memoryStore.formatDigest(150, {
+              includeTopics: isWorkTrigger || wantsWorkManual,
+              includeHabits: isAppTrigger,
+            })
+          : "",
+        now: this.sentinel.now(),
       });
 
       this.sentinel.recordCall();
@@ -134,6 +146,9 @@ class AICompanion {
           break;
         } catch (err) {
           lastFailure = err;
+          if (err?.isNetworkError) {
+            throw err;
+          }
           if (err?.status === 429 || /\(429/.test(String(err?.message || ""))) {
             this.sentinel.markModelUnavailable(candidateModel, err.retryAfterMs || 30 * 60000);
           } else if (err?.status === 502 || err?.status === 503 || err?.status === 504 || /\((?:502|503|504)/.test(String(err?.message || ""))) {

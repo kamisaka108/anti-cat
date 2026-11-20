@@ -618,9 +618,12 @@ test("AIMemoryStore persists capped companion facts, hydrates history across res
     settings: cfg,
     trigger: "manual",
     userQuestion: "以后叫我船长，我喜欢喝冰美式，密钥AIzaDummyKey1234567890",
-    contextSummary: { userTopic: "完善小猫AI伴侣" },
+    contextSummary: { userTopic: "写一份无关README" },
   });
   assert.equal(r1.ok, true);
+  // Manual casual chat must not import unrelated IDE prompts into recentTopics.
+  assert.equal(memA.data.recentTopics.length, 0);
+  memA.recordTopic("完善小猫AI伴侣");
   memA.recordAppHabit({ app: "msedge", activityKind: "media", title: "哔哩哔哩" });
 
   // Simulate restart: new AIMemoryStore + new AICompanion hydrate prior context & facts without storing secrets.
@@ -644,9 +647,15 @@ test("AIMemoryStore persists capped companion facts, hydrates history across res
     },
   });
   assert.equal(compB.getState(cfg).historyCount, 2);
-  await compB.runQuery({ settings: cfg, trigger: "manual", userQuestion: "你还记得我吗" });
+  await compB.runQuery({
+    settings: cfg,
+    trigger: "manual",
+    userQuestion: "你还记得我吗",
+    contextSummary: { userTopic: "编写一份README指南" },
+  });
   assert.equal(hydratedHistory.length, 2);
-  assert(prompts[1].includes("陪伴记忆="));
+  assert(prompts[1].includes("陪伴记忆=") && prompts[1].includes("船长"));
+  assert(!prompts[1].includes("README") && !prompts[1].includes("完善小猫AI伴侣"));
 
   compB.clearMemory();
   assert.equal(compB.getState(cfg).historyCount, 0);
@@ -938,4 +947,145 @@ test("CharacterPack exposes moving sub-range and SpritePlayer advanceFrameIndex 
   assert.equal(introStep.frameIndex, 6);
   const introWrap = advanceFrameIndex(89, 1, 120, { loop: true, loopStart: 22, loopEnd: 89, allowIntro: true });
   assert.equal(introWrap.frameIndex, 22);
+});
+
+test("AIProvider translates net::ERR_* errors to Chinese and AICompanion fails fast without cascading cooldowns", async () => {
+  const { classifyNetworkError } = require("../src/adapters/ai-provider.cjs");
+  const eTimeout = classifyNetworkError(new Error("net::ERR_TIMED_OUT"), "AI Studio");
+  assert.equal(eTimeout?.isNetworkError, true);
+  assert(eTimeout.message.includes("网络/代理超时") && eTimeout.message.includes("net::ERR_TIMED_OUT"));
+
+  const eProxy = classifyNetworkError(new Error("net::ERR_PROXY_CONNECTION_FAILED"), "AI Studio");
+  assert.equal(eProxy?.isNetworkError, true);
+  assert(eProxy.message.includes("代理失败"));
+
+  const eClosed = classifyNetworkError(new Error("net::ERR_CONNECTION_CLOSED"), "AI Studio");
+  assert.equal(eClosed?.isNetworkError, true);
+  assert(eClosed.message.includes("连接已断开"));
+
+  const eOffline = classifyNetworkError(new Error("net::ERR_INTERNET_DISCONNECTED"), "AI Studio");
+  assert.equal(eOffline?.isNetworkError, true);
+  assert(eOffline.message.includes("网络连接异常"));
+
+  const dir = tmpDir();
+  const sentinel = new AISentinel({
+    budgetPath: path.join(dir, "net-budget.json"),
+    cooldownPath: path.join(dir, "net-cooldown.json"),
+  });
+  const attempts = [];
+  const companion = new AICompanion({
+    sentinel,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"demo"}' }),
+    generateFn: async (opts) => {
+      attempts.push(opts.model);
+      return generatePetReply({
+        ...opts,
+        apiKey: "AIzaFakeKeyForTest",
+        fetchFn: async () => {
+          throw new Error("net::ERR_TIMED_OUT");
+        },
+      });
+    },
+  });
+
+  const cfg = {
+    aiEnabled: true,
+    aiProvider: "gemini-ai-studio",
+    aiModel: "gemini-4-hydrogen",
+    aiApiKey: "AIzaFakeKeyForTest",
+    aiAutoFallback: true,
+    aiDailyMaxCalls: 40,
+  };
+  const res = await companion.runQuery({ settings: cfg, trigger: "manual", userQuestion: "测试断网" });
+  assert.equal(res.ok, false);
+  assert.deepEqual(attempts, ["gemini-4-hydrogen"]);
+  assert(res.error.includes("网络/代理超时") && res.error.includes("net::ERR_TIMED_OUT"));
+  assert.equal(sentinel.isModelUnavailable("gemini-4-hydrogen"), false);
+});
+
+test("buildCompactContext scopes clock & IDE context cleanly, TranscriptAdapter keeps newest session, and drag-drop works", () => {
+  const { buildSystemPrompt } = require("../src/adapters/ai-provider.cjs");
+  const { sanitizeBriefText } = require("../src/adapters/transcript-adapter.cjs");
+  const { advanceFrameIndex } = require("../src/renderer/sprite-player.js");
+  const { CharacterPack } = require("../src/domain/character-pack.cjs");
+  const dlg = require("../assets/dialogue/zh-CN.json").lines;
+
+  const dayNow = new Date("2026-11-20T13:49:12");
+  const casualPrompt = buildCompactContext({
+    trigger: "manual",
+    userQuestion: "抱起猫猫狂撸猫猫头",
+    contextSummary: { userTopic: "将目前的插件整体打包备份并编写README", recentTools: ["run_command"] },
+    screenMeta: { app: "Antigravity", appKind: "ide", title: "README.md" },
+    lowestQuota: 80,
+    now: dayNow,
+  });
+  assert.equal(casualPrompt, "抱起猫猫狂撸猫猫头");
+  assert(!casualPrompt.includes("13:49") && !casualPrompt.includes("README"));
+
+  const timeQuestionPrompt = buildCompactContext({ trigger: "manual", userQuestion: "现在几点了", now: dayNow });
+  assert(timeQuestionPrompt.includes("本地时间=13:49"), `missing local clock in time query: ${timeQuestionPrompt}`);
+
+  const workQuestionPrompt = buildCompactContext({
+    trigger: "manual",
+    userQuestion: "帮我看看刚才报错了什么",
+    contextSummary: { userTopic: "修测试", recentTools: ["run_command"], lastError: "exit 1" },
+    now: dayNow,
+  });
+  assert(workQuestionPrompt.includes("主人IDE任务=修测试") && workQuestionPrompt.includes("最近报错=exit 1"));
+  assert(!workQuestionPrompt.includes("13:49"));
+
+  const awayDayPrompt = buildCompactContext({
+    trigger: "away-nudge",
+    awayInfo: { awayMinutes: 7, awayScreenMeta: { app: "QQ", appKind: "chat", title: "群聊" } },
+    contextSummary: { userTopic: "编写一份README指南" },
+    now: dayNow,
+  });
+  assert(awayDayPrompt.includes("离开时长=7分钟") && !awayDayPrompt.includes("README") && !awayDayPrompt.includes("13:49"));
+
+  const nightNow = new Date("2026-11-19T23:50:12");
+  const latePrompt = buildCompactContext({
+    trigger: "late-night-care",
+    careInfo: { timeLabel: "23:50", lateNightDays: 2 },
+    contextSummary: { userTopic: "编写一份README指南" },
+    now: nightNow,
+  });
+  assert(latePrompt.includes("本地时间=23:50"));
+  assert(latePrompt.includes("深夜熬夜(23:50"));
+  assert(!latePrompt.includes("README"));
+
+  const sysPrompt = buildSystemPrompt("");
+  assert(sysPrompt.includes("平时不要主动报时") && sysPrompt.includes("不要套用固定模板") && sysPrompt.includes("严禁自行编造"));
+  const customSys = buildSystemPrompt("自称阿喵，不用我字");
+  assert(customSys.includes("自称阿喵") && !customSys.includes("你是“星语”"));
+
+  // TranscriptAdapter extracts USER_REQUEST over CONTEXT_SUMMARY and keeps the newest session in scan().
+  const extracted = sanitizeBriefText("<CONTEXT_SUMMARY>old summary README</CONTEXT_SUMMARY><USER_REQUEST>新的问题</USER_REQUEST>");
+  assert.equal(extracted, "新的问题");
+
+  const appRoot = tmpDir();
+  const oldLog = path.join(appRoot, "brain", "sess-old", ".system_generated/logs/transcript_full.jsonl");
+  const newLog = path.join(appRoot, "brain", "sess-new", ".system_generated/logs/transcript_full.jsonl");
+  fs.mkdirSync(path.dirname(oldLog), { recursive: true });
+  fs.mkdirSync(path.dirname(newLog), { recursive: true });
+  fs.writeFileSync(oldLog, `${JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "旧会话README" })}\n`, "utf8");
+  fs.writeFileSync(newLog, `${JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "新会话问题" })}\n`, "utf8");
+  const tOld = new Date("2026-11-20T10:00:00Z");
+  const tNew = new Date("2026-11-20T12:00:00Z");
+  fs.utimesSync(oldLog, tOld, tOld);
+  fs.utimesSync(newLog, tNew, tNew);
+  const ta = new TranscriptAdapter({ appDataDir: appRoot });
+  ta.scan();
+  assert.equal(ta.getContextSummary().userTopic, "新会话问题");
+
+  // One-shot endFrame completes cleanly at target frame (used for landing squash 原地重力下蹲压缩).
+  const mid = advanceFrameIndex(41, 1, 120, { loop: false, endFrame: 42 });
+  assert.deepEqual(mid, { frameIndex: 42, completed: false });
+  const done = advanceFrameIndex(42, 1, 120, { loop: false, endFrame: 42 });
+  assert.deepEqual(done, { frameIndex: 42, completed: true });
+
+  // Drag pickup + drop landing animations and audio exist, and dragged protest dialogue is enriched.
+  const pack = new CharacterPack();
+  assert.equal(pack.getAction("被鼠标拖拽悬空反馈")?.hasAudio, true);
+  assert.equal(pack.getAction("原地重力下蹲压缩")?.hasAudio, true);
+  assert(Array.isArray(dlg.dragged) && dlg.dragged.length >= 5);
 });

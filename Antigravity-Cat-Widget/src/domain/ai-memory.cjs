@@ -237,20 +237,22 @@ class AIMemoryStore {
     this.save();
   }
 
-  formatDigest(maxChars = 150) {
+  formatDigest(maxChars = 150, { includeTopics = true, includeHabits = true } = {}) {
     const parts = [];
     if (this.data.careNotes.length) {
       parts.push("记住=" + this.data.careNotes.slice(-2).map((n) => n.text).join("、"));
     }
-    if (this.data.recentTopics.length) {
+    if (includeTopics && this.data.recentTopics.length) {
       parts.push("近期=" + this.data.recentTopics.slice(-2).map((t) => t.text).join("/"));
     }
-    const habits = Object.values(this.data.appHabits)
-      .filter((h) => h.kind !== "ide")
-      .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
-      .slice(0, 2);
-    if (habits.length) {
-      parts.push("常去=" + habits.map((h) => `${h.app}(${h.count}次)`).join("/"));
+    if (includeHabits) {
+      const habits = Object.values(this.data.appHabits)
+        .filter((h) => h.kind !== "ide")
+        .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
+        .slice(0, 2);
+      if (habits.length) {
+        parts.push("常去=" + habits.map((h) => `${h.app}(${h.count}次)`).join("/"));
+      }
     }
     return parts.join("；").slice(0, maxChars);
   }
