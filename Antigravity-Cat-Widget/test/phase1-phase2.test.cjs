@@ -1089,3 +1089,295 @@ test("buildCompactContext scopes clock & IDE context cleanly, TranscriptAdapter 
   assert.equal(pack.getAction("原地重力下蹲压缩")?.hasAudio, true);
   assert(Array.isArray(dlg.dragged) && dlg.dragged.length >= 5);
 });
+
+test("AIMemoryStore v2 migrates v1 cleanly, enforces 14-day decay, rejects secrets, and supports single-item delete & undo", async () => {
+  const { buildSystemPrompt, parseCompanionReply } = require("../src/adapters/ai-provider.cjs");
+  const { MEMORY_TTL_MS } = require("../src/domain/ai-memory.cjs");
+  const dir = tmpDir();
+  const memPath = path.join(dir, "ai-memory.json");
+  let fakeNow = new Date("2026-11-20T15:00:00").getTime();
+
+  // Seed legacy v1 memory file with nickname, preference, fresh note, stale note (>14d), and stale topic (>14d).
+  fs.writeFileSync(
+    memPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      recentTopics: [
+        { text: "过期旧任务", at: fakeNow - MEMORY_TTL_MS - 3600000 },
+        { text: "近期新任务", at: fakeNow - 3600000 },
+      ],
+      appHabits: { "qq:chat": { app: "QQ", kind: "chat", count: 4, lastAt: fakeNow - 1000 } },
+      careNotes: [
+        { key: "nickname", text: "用户偏好称呼：「船长」", at: fakeNow - 20 * 24 * 3600000 },
+        { key: "preference:冰美式", text: "提到喜欢/饮食：冰美式", at: fakeNow - 20 * 24 * 3600000 },
+        { key: "fatigue", text: "近期状态反馈：好累", at: fakeNow - MEMORY_TTL_MS - 1000 },
+        { key: "late-night-habit", text: "最近累计熬夜 2 晚", at: fakeNow - 2 * 3600000 },
+      ],
+      recentDialogs: [],
+      lateNightDate: "2026-11-19",
+      lateNightDays: 2,
+      lastWorkBreakAt: 0,
+    }),
+    "utf8"
+  );
+
+  const store = new AIMemoryStore({ filePath: memPath, now: () => fakeNow });
+  const snap = store.getSnapshot();
+  assert.equal(snap.schemaVersion, 2);
+  assert.equal(snap.profile.callMe, "船长");
+  assert.deepEqual(snap.profile.preferences, ["冰美式"]);
+  assert.deepEqual(snap.recentTopics.map((t) => t.text), ["近期新任务"]);
+  assert.deepEqual(snap.careNotes.map((n) => n.key), ["late-night-habit"]);
+
+  // Profile update sanitizes secrets/paths/urls and preserves valid values.
+  const updated = store.updateProfile({
+    callMe: "舰长",
+    aboutMe: "正在升级桌面猫娘 v1.6",
+    boundaries: "工作忙时别连环催",
+    preferences: ["冰美式", "AIzaSecretKey1234567890123", "C:\\Users\\secret\\a.txt", "https://example.com", "猫薄荷拿铁"],
+  });
+  assert.equal(updated.profile.callMe, "舰长");
+  assert.deepEqual(updated.profile.preferences, ["冰美式", "猫薄荷拿铁"]);
+
+  // Advance clock by 15 days: profile persists forever while short-term topic & careNotes decay away.
+  fakeNow += 15 * 24 * 3600000;
+  const decayed = store.getSnapshot();
+  assert.equal(decayed.profile.callMe, "舰长");
+  assert.equal(decayed.recentTopics.length, 0);
+  assert.equal(decayed.careNotes.length, 0);
+  const casualDigest = store.formatDigest(200, { includeTopics: false, includeHabits: false });
+  assert(casualDigest.includes("舰长") && casualDigest.includes("工作忙时别连环催") && !casualDigest.includes("QQ"));
+
+  // Single-item deletion works cleanly across categories.
+  assert.equal(store.deleteItem({ category: "habit", id: "qq:chat" }).ok, true);
+  assert.equal(store.deleteItem({ category: "lateNight" }).ok, true);
+  assert.equal(store.getSnapshot().appHabits.length, 0);
+  assert.equal(store.getSnapshot().lateNightDays, 0);
+
+  // Conditional [mem:...] system prompt rule + reply tag parsing & cleaning.
+  assert.equal(buildSystemPrompt("", { allowMemoryTag: false }).includes("[mem:"), false);
+  assert.equal(buildSystemPrompt("", { allowMemoryTag: true }).includes("[mem:pref:"), true);
+  const parsed = parseCompanionReply("记在小本本上啦~ [mem:pref:焦糖玛奇朵] [mem:invalid] [mood:proud]");
+  assert.equal(parsed.text, "记在小本本上啦~");
+  assert.equal(parsed.mood, "proud");
+  assert.deepEqual(parsed.memoryTags, [{ kind: "pref", value: "焦糖玛奇朵" }]);
+
+  // End-to-end AICompanion conditional [mem:...] capture + undo rollback.
+  let seenAllowFlags = [];
+  const comp = new AICompanion({
+    sentinel: new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow }),
+    memoryStore: store,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"anti-cat"}' }),
+    generateFn: async (opts) => {
+      seenAllowFlags.push(Boolean(opts.allowMemoryTag));
+      if (opts.allowMemoryTag) {
+        return { text: "记好啦~", mood: "proud", memoryTags: [{ kind: "note", value: "周五晚间喜欢看番" }], model: opts.model };
+      }
+      return { text: "喵呜~", mood: "shy", memoryTags: [{ kind: "note", value: "不该被保存的废话" }], model: opts.model };
+    },
+  });
+  const cfg = { aiEnabled: true, aiProvider: "ollama", aiModel: "qwen2.5:7b", aiMemoryOn: true, aiDailyMaxCalls: 40 };
+
+  // Casual chat must NOT enable allowMemoryTag and must NOT accept unsolicited model memoryTags.
+  const casualRes = await comp.runQuery({ settings: cfg, trigger: "manual", userQuestion: "摸摸猫猫头" });
+  assert.equal(casualRes.ok, true);
+  assert.equal(seenAllowFlags[0], false);
+  assert.equal(casualRes.reply.savedMemories, undefined);
+  assert.equal(store.getSnapshot().careNotes.length, 0);
+
+  // Explicit memory intent enables allowMemoryTag, saves entry, returns undo descriptor, and undo rolls back cleanly.
+  const memRes = await comp.runQuery({ settings: cfg, trigger: "manual", userQuestion: "记住我周末偏好宅家看番" });
+  assert.equal(memRes.ok, true);
+  assert.equal(seenAllowFlags[1], true);
+  assert(Array.isArray(memRes.reply.savedMemories) && memRes.reply.savedMemories.length >= 1);
+  for (const entry of memRes.reply.savedMemories) {
+    assert.equal(comp.undoMemory(entry).ok, true);
+  }
+  assert.equal(store.getSnapshot().careNotes.length, 0);
+});
+
+test("AlarmManager parses Chinese/English reminders without false positives, persists, compensates sleep, and rolls daily", () => {
+  const { AlarmManager, parseLocalAlarmIntent } = require("../src/domain/alarm-manager.cjs");
+  const { SettingsManager } = require("../src/domain/settings.cjs");
+  let fakeNow = new Date("2026-11-20T15:00:00").getTime();
+
+  // Relative durations
+  const rel1 = parseLocalAlarmIntent("20分钟后提醒我喝水", fakeNow);
+  assert.equal(rel1?.action, "add");
+  assert.equal(rel1.fireAt, fakeNow + 20 * 60000);
+  assert.equal(rel1.label, "喝水");
+
+  const rel2 = parseLocalAlarmIntent("半小时后叫我", fakeNow);
+  assert.equal(rel2?.action, "add");
+  assert.equal(rel2.fireAt, fakeNow + 30 * 60000);
+
+  const rel3 = parseLocalAlarmIntent("1小时30分后提醒我看锅", fakeNow);
+  assert.equal(rel3?.action, "add");
+  assert.equal(rel3.fireAt, fakeNow + 90 * 60000);
+  assert.equal(rel3.label, "看锅");
+
+  const rel4 = parseLocalAlarmIntent("45秒后提醒我测试", fakeNow);
+  assert.equal(rel4?.action, "add");
+  assert.equal(rel4.fireAt, fakeNow + 45 * 1000);
+
+  // Absolute local times & daily repeat
+  const abs1 = parseLocalAlarmIntent("18:30提醒我下班", fakeNow);
+  assert.equal(abs1?.action, "add");
+  assert.equal(new Date(abs1.fireAt).getHours(), 18);
+  assert.equal(new Date(abs1.fireAt).getMinutes(), 30);
+  assert.equal(abs1.label, "下班");
+
+  const abs2 = parseLocalAlarmIntent("今晚11点半叫我睡觉", fakeNow);
+  assert.equal(abs2?.action, "add");
+  assert.equal(new Date(abs2.fireAt).getHours(), 23);
+  assert.equal(new Date(abs2.fireAt).getMinutes(), 30);
+  assert.equal(abs2.label, "睡觉");
+
+  const midnight1 = parseLocalAlarmIntent("晚上12点提醒我睡觉", fakeNow);
+  assert.equal(midnight1?.action, "add");
+  assert.equal(new Date(midnight1.fireAt).getDate(), 21);
+  assert.equal(new Date(midnight1.fireAt).getHours(), 0);
+  assert.equal(new Date(midnight1.fireAt).getMinutes(), 0);
+
+  const midnight2 = parseLocalAlarmIntent("今晚12点半叫我睡觉", fakeNow);
+  assert.equal(midnight2?.action, "add");
+  assert.equal(new Date(midnight2.fireAt).getDate(), 21);
+  assert.equal(new Date(midnight2.fireAt).getHours(), 0);
+  assert.equal(new Date(midnight2.fireAt).getMinutes(), 30);
+
+  const midnightTomorrow = parseLocalAlarmIntent("明晚12点叫我睡觉", fakeNow);
+  assert.equal(midnightTomorrow?.action, "add");
+  assert.equal(new Date(midnightTomorrow.fireAt).getDate(), 22);
+  assert.equal(new Date(midnightTomorrow.fireAt).getHours(), 0);
+
+  const midnightDaily = parseLocalAlarmIntent("每天晚上12点叫我睡觉", fakeNow);
+  assert.equal(midnightDaily?.action, "add");
+  assert.equal(midnightDaily.repeat, "daily");
+  assert.equal(new Date(midnightDaily.fireAt).getDate(), 21);
+  assert.equal(new Date(midnightDaily.fireAt).getHours(), 0);
+
+  const abs3 = parseLocalAlarmIntent("明天9点提醒开会", fakeNow);
+  assert.equal(abs3?.action, "add");
+  assert.equal(new Date(abs3.fireAt).getDate(), 21);
+  assert.equal(new Date(abs3.fireAt).getHours(), 9);
+
+  const daily = parseLocalAlarmIntent("每天8点叫我打卡", fakeNow);
+  assert.equal(daily?.action, "add");
+  assert.equal(daily.repeat, "daily");
+  assert.equal(new Date(daily.fireAt).getDate(), 21); // 08:00 already passed at 15:00 -> rolls to tomorrow
+
+  // Management intents
+  assert.equal(parseLocalAlarmIntent("看看闹钟", fakeNow)?.action, "list");
+  assert.equal(parseLocalAlarmIntent("取消全部闹钟", fakeNow)?.action, "clear-all");
+  assert.equal(parseLocalAlarmIntent("取消刚才那个闹钟", fakeNow)?.action, "cancel-latest");
+
+  // Strict false-positive rejection on past narratives and normal chat
+  assert.equal(parseLocalAlarmIntent("昨天11点睡的", fakeNow), null);
+  assert.equal(parseLocalAlarmIntent("我刚才20分钟前喝了水", fakeNow), null);
+  assert.equal(parseLocalAlarmIntent("现在几点了", fakeNow), null);
+  assert.equal(parseLocalAlarmIntent("抱起猫猫狂撸", fakeNow), null);
+
+  // Persistence, snooze, missed-within-30m resume compensation, >30m expiry, and daily rollover
+  const dir = tmpDir();
+  const alarmFile = path.join(dir, "alarms.json");
+  const mgr = new AlarmManager({ filePath: alarmFile, now: () => fakeNow });
+  const a1 = mgr.add({ label: "喝水", fireAt: fakeNow + 10 * 60000 });
+  const a2 = mgr.add({ label: "远期过期测试", fireAt: fakeNow + 5 * 60000 });
+  const a3 = mgr.add({ label: "每日打卡", fireAt: fakeNow + 10 * 60000, repeat: "daily" });
+  assert.equal(a1.ok && a2.ok && a3.ok, true);
+  assert.equal(mgr.listActive().length, 3);
+  mgr.stop();
+
+  // Reload after simulated sleep of 45m: a2 missed by 40m (>30m -> silently expired), a1 missed by 35m -> expired too;
+  // let's test 25m sleep first for missed compensation, and 50m for expiry!
+  const mgr2 = new AlarmManager({ filePath: alarmFile, now: () => fakeNow });
+  const firedEvents = [];
+  mgr2.on("fired", (ev) => firedEvents.push(ev));
+
+  // Jump +20m: a2 missed by 15m (<=30m -> missed compensation fires!), a1 & a3 missed by 10m (fire + daily rolls!)
+  fakeNow += 20 * 60000;
+  const due = mgr2.checkDue({ isResume: true });
+  assert.equal(due.length, 3);
+  assert.equal(firedEvents.length, 3);
+  assert.equal(firedEvents.every((e) => e.missed === true), true);
+  // One-shots cleared, daily rolled to next day
+  const remaining = mgr2.listActive();
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].label, "每日打卡");
+  assert(remaining[0].fireAt > fakeNow);
+
+  // Add a one-shot and jump +2h (>30m grace): must expire silently without firing
+  mgr2.add({ label: "太晚就不响了", fireAt: fakeNow + 5 * 60000 });
+  fakeNow += 120 * 60000;
+  const silentExpired = mgr2.checkDue({ isResume: true });
+  assert.equal(silentExpired.length, 0);
+
+  // Snooze adds +5m cleanly
+  const sn = mgr2.snooze("喝水", 5);
+  assert.equal(sn.ok, true);
+  assert.equal(sn.alarm.fireAt, fakeNow + 5 * 60000);
+  mgr2.stop();
+
+  // Quick chat hotkey persists & validates whitelist
+  const sm = new SettingsManager(path.join(dir, "settings.json"));
+  assert.equal(sm.get("aiQuickChatHotkey"), "CommandOrControl+Alt+C");
+  sm.update({ aiQuickChatHotkey: "Alt+Shift+C" });
+  assert.equal(sm.get("aiQuickChatHotkey"), "Alt+Shift+C");
+  sm.update({ aiQuickChatHotkey: "Invalid+Key" });
+  assert.equal(sm.get("aiQuickChatHotkey"), "CommandOrControl+Alt+C");
+});
+
+test("parseScriptedReply parses multi-cue [act:...] offsets, strips invalid tags, and all mapped actions exist", () => {
+  const { parseScriptedReply, buildSystemPrompt } = require("../src/adapters/ai-provider.cjs");
+  const { CharacterPack } = require("../src/domain/character-pack.cjs");
+  const dlg = require("../assets/dialogue/zh-CN.json").lines;
+
+  assert(buildSystemPrompt("").includes("[act:happy]") && buildSystemPrompt("").includes("[act:sleepy]"));
+
+  const multi = parseScriptedReply("[act:shy]哼，才不是特意等你的呢，[act:proud]快夸夸聪明的本喵！[act:invalid_xyz]");
+  assert.equal(multi.text, "哼，才不是特意等你的呢，快夸夸聪明的本喵！");
+  assert.equal(multi.mood, "proud");
+  assert.equal(multi.cues.length, 2);
+  assert.equal(multi.cues[0].act, "shy");
+  assert.equal(multi.cues[0].charOffset, 0);
+  assert.equal(multi.cues[1].act, "proud");
+  assert(multi.cues[1].charOffset > 8 && multi.cues[1].charOffset < multi.text.length);
+
+  // Max 2 cues enforced and illegal tags completely stripped
+  const capped = parseScriptedReply("[act:happy]一[act:think]二[act:cheer]三[act:madeup]");
+  assert.equal(capped.text, "一二三");
+  assert.equal(capped.cues.length, 2);
+  assert(!capped.text.includes("["));
+
+  // Verify every action ID used in alarm + ACT_TAG_POOLS exists in the Gemini CharacterPack
+  const pack = new CharacterPack();
+  const requiredActions = [
+    "原地敲击桌面互动",
+    "点击回应-开心跃动",
+    "点击回应-元气挥手",
+    "悠闲哼歌",
+    "工作状态-雀跃庆祝",
+    "小幅度原地360度旋转展示",
+    "轻快摇摆舞",
+    "点击回应-害羞惊讶",
+    "嘟嘴吹泡泡特效",
+    "猫耳娘屈膝礼仪",
+    "点击回应-傲娇生气",
+    "用蓬松紫色猫尾拍打地面",
+    "余额-数金皱眉",
+    "碎碎念-对屏碎碎念",
+    "工作状态-思考冒泡",
+    "深度思考碎碎念",
+    "轻快记录",
+    "凭空生花",
+    "哈欠连天",
+    "超大伸懒腰",
+  ];
+  for (const id of requiredActions) {
+    assert(pack.getAction(id), `Missing action in gemini CharacterPack: ${id}`);
+  }
+  assert(Array.isArray(dlg.careSleep) && dlg.careSleep.length >= 2);
+  assert(Array.isArray(dlg.careWater) && dlg.careWater.length >= 2);
+  assert(Array.isArray(dlg.careFocus) && dlg.careFocus.length >= 2);
+  assert(Array.isArray(dlg.careRest) && dlg.careRest.length >= 2);
+});

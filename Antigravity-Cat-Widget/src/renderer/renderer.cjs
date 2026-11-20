@@ -63,6 +63,11 @@
   let aiToastHideAnim = null;
   let aiToastLastState = null;
   let pendingAiToastReveal = false;
+  let toastRevealTimer = null;
+  let toastCueTimer = null;
+  let activeToastScript = null;
+  let toastHovered = false;
+  let openedViaQuickChat = false;
 
   const AI_MOOD_LABELS = {
     proud: "得意",
@@ -71,6 +76,19 @@
     worry: "关心",
     idle: "陪伴",
   };
+
+  const ACT_TAG_POOLS = {
+    happy: ["点击回应-开心跃动", "点击回应-元气挥手", "悠闲哼歌"],
+    proud: ["工作状态-雀跃庆祝", "小幅度原地360度旋转展示", "轻快摇摆舞"],
+    shy: ["点击回应-害羞惊讶", "嘟嘴吹泡泡特效", "猫耳娘屈膝礼仪"],
+    angry: ["点击回应-傲娇生气", "用蓬松紫色猫尾拍打地面"],
+    worry: ["余额-数金皱眉", "碎碎念-对屏碎碎念"],
+    think: ["工作状态-思考冒泡", "深度思考碎碎念", "轻快记录"],
+    cheer: ["工作状态-雀跃庆祝", "点击回应-元气挥手", "凭空生花"],
+    sleepy: ["哈欠连天", "超大伸懒腰"],
+  };
+  const MIN_CUE_HOLD_MS = 2400;
+  const TOAST_REVEAL_MS = 83;
 
   function markUserInteraction() {
     lastUserInteractionAt = Date.now();
@@ -377,16 +395,26 @@
     return true;
   }
 
+  function pickActTagAction(act) {
+    const pool = (ACT_TAG_POOLS[act] || []).filter((id) => character?.actionsById?.[id]);
+    if (!pool.length) return null;
+    if (pool.length === 1) return pool[0];
+    const filtered = pool.filter((id) => id !== lastPickedAction);
+    const chosen = (filtered.length ? filtered : pool)[Math.floor(Math.random() * (filtered.length || pool.length))];
+    lastPickedAction = chosen;
+    return chosen;
+  }
+
   function applyMoodReaction(mood, withAudio = false) {
     if (!character) return;
     if (mood === "proud") {
-      triggerOneShot(pickPoolAction("proud"), { priority: withAudio ? "manual" : "ai", withAudio });
+      triggerOneShot(pickPoolAction("proud") || pickActTagAction("proud"), { priority: withAudio ? "manual" : "ai", withAudio });
     } else if (mood === "shy") {
-      triggerOneShot("点击回应-害羞惊讶", { priority: withAudio ? "manual" : "ai", withAudio });
+      triggerOneShot(pickActTagAction("shy") || "点击回应-害羞惊讶", { priority: withAudio ? "manual" : "ai", withAudio });
     } else if (mood === "worry") {
-      triggerOneShot("工作状态-垂头叹气冒汗", { priority: withAudio ? "manual" : "ai", withAudio });
+      triggerOneShot(pickActTagAction("worry") || "余额-数金皱眉", { priority: withAudio ? "manual" : "ai", withAudio });
     } else if (mood === "thinking") {
-      triggerOneShot("工作状态-思考冒泡", { priority: withAudio ? "manual" : "ai", withAudio });
+      triggerOneShot(pickActTagAction("think") || "工作状态-思考冒泡", { priority: withAudio ? "manual" : "ai", withAudio });
     }
   }
 
@@ -439,6 +467,7 @@
     if (snapshot.state === "dragged") {
       const enteringDrag = !wasDraggedState;
       wasDraggedState = true;
+      stopToastScript();
       if (activeOneShot) {
         oneShotToken++;
         activeOneShot = null;
@@ -743,9 +772,302 @@
     return Boolean(state?.settings?.hostWindowOnly && state?.visibility && !state.visibility.withinHost);
   }
 
-  function formatReplyModelMeta(reply) {
-    const model = reply?.model || snapshot?.settings?.aiModel || "AI 伴侣";
-    return reply?.fallbackFrom ? `${model} · 自动顺延(${reply.fallbackFrom})` : model;
+  function formatReplyModelMeta(reply, isProactive = false) {
+    if (reply?.localAlarm) return "本地闹钟 · 0 Token";
+    if (reply?.fallbackFrom) {
+      const base = `${reply.model || snapshot?.settings?.aiModel || "AI 伴侣"} · 自动顺延(${reply.fallbackFrom})`;
+      return isProactive ? `${base} · 主动` : base;
+    }
+    if (reply?.sourceTitle) return reply.model || snapshot?.settings?.aiModel || "AI 伴侣";
+    return isProactive ? "主动陪伴" : "✦ 陪伴中";
+  }
+
+  function stopToastScript() {
+    clearInterval(toastRevealTimer);
+    toastRevealTimer = null;
+    clearTimeout(toastCueTimer);
+    toastCueTimer = null;
+    activeToastScript = null;
+  }
+
+  function finishToastScriptImmediately() {
+    if (!activeToastScript) return;
+    const { fullText, resolvedCues, lastTriggeredIndex } = activeToastScript;
+    stopToastScript();
+    $("ai-toast-body").textContent = fullText;
+    const finalCue = resolvedCues[resolvedCues.length - 1];
+    if (finalCue && resolvedCues.length - 1 > lastTriggeredIndex && snapshot?.state !== "dragged") {
+      triggerOneShot(finalCue.actionId, { priority: "ai", withAudio: false });
+    }
+  }
+
+  function startToastScript(text, cues = [], fallbackMood = "idle") {
+    stopToastScript();
+    const bodyEl = $("ai-toast-body");
+    const reduced = Boolean(snapshot?.settings?.reducedMotion);
+    const resolvedCues = (Array.isArray(cues) ? cues : [])
+      .slice(0, 2)
+      .map((c) => ({
+        charOffset: Math.max(0, Math.min(text.length, Number(c?.charOffset) || 0)),
+        act: c?.act,
+        actionId: pickActTagAction(c?.act),
+      }))
+      .filter((c) => Boolean(c.actionId));
+
+    if (!resolvedCues.length) {
+      bodyEl.textContent = text;
+      applyMoodReaction(fallbackMood, false);
+      return;
+    }
+
+    if (reduced) {
+      bodyEl.textContent = text;
+      const finalCue = resolvedCues[resolvedCues.length - 1];
+      triggerOneShot(finalCue.actionId, { priority: "ai", withAudio: false });
+      return;
+    }
+
+    // Single immediate cue at start of sentence: display text cleanly and play directly.
+    if (resolvedCues.length === 1 && resolvedCues[0].charOffset <= 2) {
+      bodyEl.textContent = text;
+      triggerOneShot(resolvedCues[0].actionId, { priority: "ai", withAudio: false });
+      return;
+    }
+
+    // Preload second cue upfront so mid-sentence transition never hits a cold WebP decode stall.
+    if (resolvedCues.length >= 2) {
+      player.preload(resolvedCues[1].actionId);
+    }
+
+    const chars = Array.from(text);
+    const charsPerTick = Math.max(2, Math.min(4, Math.ceil(chars.length / 22)));
+    const script = {
+      fullText: text,
+      resolvedCues,
+      lastTriggeredIndex: -1,
+      lastCueStartedAt: 0,
+    };
+    activeToastScript = script;
+
+    const triggerCueAtIndex = (idx) => {
+      if (activeToastScript !== script || snapshot?.state === "dragged") return;
+      const cue = resolvedCues[idx];
+      if (!cue || idx <= script.lastTriggeredIndex) return;
+      const elapsed = script.lastCueStartedAt ? Date.now() - script.lastCueStartedAt : MIN_CUE_HOLD_MS;
+      if (script.lastTriggeredIndex >= 0 && elapsed < MIN_CUE_HOLD_MS) {
+        clearTimeout(toastCueTimer);
+        toastCueTimer = setTimeout(() => {
+          toastCueTimer = null;
+          if (activeToastScript !== script || snapshot?.state === "dragged" || $("ai-toast").hidden) return;
+          script.lastTriggeredIndex = idx;
+          script.lastCueStartedAt = Date.now();
+          triggerOneShot(cue.actionId, { priority: "ai", withAudio: false });
+        }, MIN_CUE_HOLD_MS - elapsed);
+        return;
+      }
+      script.lastTriggeredIndex = idx;
+      script.lastCueStartedAt = Date.now();
+      triggerOneShot(cue.actionId, { priority: "ai", withAudio: false });
+    };
+
+    if (resolvedCues[0].charOffset <= 2) {
+      triggerCueAtIndex(0);
+    }
+
+    let pos = Math.min(chars.length, charsPerTick);
+    bodyEl.textContent = chars.slice(0, pos).join("");
+    toastRevealTimer = setInterval(() => {
+      if (activeToastScript !== script) {
+        clearInterval(toastRevealTimer);
+        toastRevealTimer = null;
+        return;
+      }
+      pos = Math.min(chars.length, pos + charsPerTick);
+      bodyEl.textContent = chars.slice(0, pos).join("");
+      for (let i = 0; i < resolvedCues.length; i++) {
+        if (i > script.lastTriggeredIndex && pos >= resolvedCues[i].charOffset) {
+          triggerCueAtIndex(i);
+          break;
+        }
+      }
+      if (pos >= chars.length) {
+        clearInterval(toastRevealTimer);
+        toastRevealTimer = null;
+        if (script.lastTriggeredIndex < resolvedCues.length - 1) {
+          triggerCueAtIndex(resolvedCues.length - 1);
+        }
+      }
+    }, TOAST_REVEAL_MS);
+  }
+
+  function renderToastOptions(options = []) {
+    const box = $("ai-toast-options");
+    if (!box) return;
+    box.textContent = "";
+    const valid = Array.isArray(options) ? options.slice(0, 3) : [];
+    if (!valid.length) {
+      box.hidden = true;
+      return;
+    }
+    for (const opt of valid) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "agy-ai-toast__opt" + (opt.primary ? " agy-ai-toast__opt--primary" : "");
+      btn.textContent = opt.label;
+      btn.onclick = async () => {
+        if (box.hidden) return;
+        box.hidden = true;
+        box.textContent = "";
+        markUserInteraction();
+        try {
+          await opt.onClick?.();
+        } catch {}
+      };
+      box.append(btn);
+    }
+    box.hidden = false;
+  }
+
+  function buildCareOptions(trigger) {
+    const sayLine = (key, fallback) => (personality ? personality.say(key) : fallback) || fallback;
+    if (trigger === "late-night-care") {
+      return [
+        {
+          label: "这就去睡",
+          primary: true,
+          onClick: () => {
+            triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 晚安",
+              text: sayLine("careSleep", "乖巧~ 快钻被窝好好睡一觉，晚安喵！"),
+              mood: "proud",
+              meta: "本地回应 · 0 Token",
+              durationMs: 5000,
+              withCue: false,
+            });
+          },
+        },
+        {
+          label: "再肝 20 分钟叫我",
+          onClick: async () => {
+            const res = await api.careAction?.({
+              kind: "snooze-care",
+              trigger: "late-night-care",
+              delayMinutes: 20,
+              label: "放下手头活去睡觉",
+            });
+            triggerOneShot(pickActTagAction("cheer") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
+            const t = res?.alarm?.timeLabel ? `（${res.alarm.timeLabel}）` : "";
+            showAiToast({
+              title: "✦ 本地闹钟已定好",
+              text: `好哒~ 20 分钟后${t}准时敲桌催你去睡，届时不许赖皮哦！`,
+              mood: "proud",
+              meta: "本地闹钟 · 0 Token",
+              durationMs: 6500,
+              withCue: false,
+            });
+          },
+        },
+      ];
+    }
+    if (trigger === "work-break-care") {
+      return [
+        {
+          label: "去倒杯水",
+          primary: true,
+          onClick: async () => {
+            await api.careAction?.({ kind: "work-break-done" });
+            triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 休息一下",
+              text: sayLine("careWater", "活动下肩颈、喝口温水，本喵在这里乖乖等你回来~"),
+              mood: "proud",
+              meta: "本地回应 · 0 Token",
+              durationMs: 5000,
+              withCue: false,
+            });
+          },
+        },
+        {
+          label: "30 分钟后再催我",
+          onClick: async () => {
+            const res = await api.careAction?.({
+              kind: "snooze-care",
+              trigger: "work-break-care",
+              delayMinutes: 30,
+              label: "起来喝水活动筋骨",
+            });
+            triggerOneShot(pickActTagAction("cheer") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
+            const t = res?.alarm?.timeLabel ? `（${res.alarm.timeLabel}）` : "";
+            showAiToast({
+              title: "✦ 本地闹钟已定好",
+              text: `收到~ 30 分钟后${t}再提醒你喝水伸懒腰，记得保护脖子哦！`,
+              mood: "proud",
+              meta: "本地闹钟 · 0 Token",
+              durationMs: 6500,
+              withCue: false,
+            });
+          },
+        },
+      ];
+    }
+    if (trigger === "away-nudge" || trigger === "app-switch-tease") {
+      return [
+        {
+          label: "回来干活啦",
+          primary: true,
+          onClick: () => {
+            triggerOneShot(pickActTagAction("cheer") || "工作状态-雀跃庆祝", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 打气",
+              text: sayLine("careFocus", "这才对嘛！本喵给你加油，专心冲一波~"),
+              mood: "proud",
+              meta: "本地回应 · 0 Token",
+              durationMs: 4800,
+              withCue: false,
+            });
+          },
+        },
+        {
+          label: "再歇会儿",
+          onClick: async () => {
+            await api.careAction?.({ kind: "defer-proactive", trigger });
+            triggerOneShot(pickActTagAction("happy") || "悠闲哼歌", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 放行",
+              text: sayLine("careRest", "好吧好吧，那就再放你歇一会儿，本喵先不催啦~"),
+              mood: "shy",
+              meta: "本地回应 · 0 Token",
+              durationMs: 4800,
+              withCue: false,
+            });
+          },
+        },
+      ];
+    }
+    if (trigger === "quota-low") {
+      return [
+        {
+          label: "打开额度页",
+          primary: true,
+          onClick: () => {
+            hideAiToast();
+            selected = "quota";
+            closed = false;
+            render();
+            armBubble();
+          },
+        },
+        {
+          label: "我知道啦",
+          onClick: () => {
+            triggerOneShot(pickActTagAction("happy") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
+            hideAiToast();
+          },
+        },
+      ];
+    }
+    return [];
   }
 
   function positionAiToast() {
@@ -768,21 +1090,26 @@
   function hideAiToast() {
     const toast = $("ai-toast");
     if (!toast) return;
+    stopToastScript();
     clearTimeout(aiToastTimer);
     aiToastTimer = null;
     pendingAiToastReveal = false;
+    openedViaQuickChat = false;
     clearTimeout(aiToastHideAnim);
     toast.dataset.open = "false";
     $("ai-toast-composer").hidden = true;
+    renderToastOptions([]);
+    renderToastMemoryBar([]);
     aiToastHideAnim = setTimeout(() => {
       if (toast.dataset.open !== "true") toast.hidden = true;
     }, snapshot?.settings?.reducedMotion ? 0 : 180);
+    api.quickChatClosed?.();
   }
 
-  function armAiToast(durationMs = aiToastLastState?.durationMs || 14000) {
+  function armAiToast(durationMs = aiToastLastState?.durationMs ?? 14000) {
     clearTimeout(aiToastTimer);
     if (isHostSuspended()) return;
-    if (aiAsking || !$("ai-toast-composer").hidden || document.activeElement === $("ai-toast-input")) return;
+    if (toastHovered || aiAsking || !$("ai-toast-composer").hidden || document.activeElement === $("ai-toast-input")) return;
     if (durationMs > 0) {
       aiToastTimer = setTimeout(hideAiToast, durationMs);
     }
@@ -794,9 +1121,41 @@
     }
   }
 
-  function showAiToast({ title = "✦ 星语回复", text, mood = "idle", meta = "", durationMs = 14000, withCue = true, keepComposer = false } = {}) {
+  let activeSavedMemories = [];
+
+  function renderToastMemoryBar(savedMemories = []) {
+    const bar = $("ai-toast-mem");
+    if (!bar) return;
+    activeSavedMemories = Array.isArray(savedMemories) ? savedMemories.filter((e) => e && e.label) : [];
+    if (!activeSavedMemories.length) {
+      bar.hidden = true;
+      return;
+    }
+    const labels = activeSavedMemories.map((e) => e.label).join("、");
+    $("ai-toast-mem-text").textContent = `✦ 已记住：${labels}`;
+    const undoBtn = $("ai-toast-mem-undo");
+    undoBtn.disabled = false;
+    undoBtn.hidden = false;
+    bar.hidden = false;
+  }
+
+  function showAiToast({
+    title = "✦ 星语回复",
+    text,
+    mood = "idle",
+    cues = [],
+    meta = "",
+    durationMs = 14000,
+    withCue = true,
+    keepComposer = false,
+    allowComposerWhenDisabled = false,
+    savedMemories = [],
+    options = [],
+    runScript = false,
+  } = {}) {
     const toast = $("ai-toast");
     if (!toast || !text) return;
+    stopToastScript();
     clearTimeout(aiToastHideAnim);
     clearTimeout(aiToastTimer);
     if (!closed) {
@@ -810,12 +1169,18 @@
     const moodText = AI_MOOD_LABELS[mood];
     badge.textContent = moodText || "";
     badge.hidden = !moodText;
-    $("ai-toast-body").textContent = text;
-    $("ai-toast-meta").textContent = meta || snapshot?.settings?.aiModel || "AI 伴侣";
+    if (runScript) {
+      startToastScript(text, cues, mood);
+    } else {
+      $("ai-toast-body").textContent = text;
+    }
+    renderToastMemoryBar(savedMemories);
+    renderToastOptions(options);
+    $("ai-toast-meta").textContent = meta || "✦ 陪伴中";
     const aiOn = Boolean(snapshot?.settings?.aiEnabled);
-    $("ai-toast-reply").hidden = !aiOn;
+    $("ai-toast-reply").hidden = !(aiOn || allowComposerWhenDisabled);
     $("ai-toast-open").hidden = !aiOn;
-    $("ai-toast-composer").hidden = !(aiOn && keepComposer);
+    $("ai-toast-composer").hidden = !((aiOn || allowComposerWhenDisabled) && keepComposer);
     toast.hidden = false;
     positionAiToast();
     void toast.offsetWidth;
@@ -862,18 +1227,46 @@
       const res = await api.aiAsk({ question });
       if (res?.ok && res.reply) {
         inputEl.value = "";
-        applyMoodReaction(res.reply.mood, false);
+        const isLocalAlarm = Boolean(res.reply.localAlarm);
+        const alarmOptions =
+          res.reply.localAlarm?.type === "added" && res.reply.localAlarm.alarm?.id
+            ? [
+                {
+                  label: "撤销此闹钟",
+                  onClick: async () => {
+                    await api.alarmRemove?.(res.reply.localAlarm.alarm.id);
+                    showAiToast({
+                      title: "✦ 本地闹钟已撤销",
+                      text: "好嘞，已经取消刚才那条闹钟啦，不会误响的~",
+                      mood: "idle",
+                      meta: "本地闹钟 · 0 Token",
+                      durationMs: 4500,
+                      withCue: false,
+                    });
+                  },
+                },
+              ]
+            : [];
         showAiToast({
-          title: "✦ 星语 · AI 回复",
+          title: isLocalAlarm ? "✦ 本地闹钟" : "✦ 星语 · AI 回复",
           text: res.reply.text,
           mood: res.reply.mood,
-          meta: formatReplyModelMeta(res.reply),
+          cues: res.reply.cues || [],
+          meta: formatReplyModelMeta(res.reply, false),
           keepComposer: fromToast,
+          allowComposerWhenDisabled: isLocalAlarm || openedViaQuickChat,
+          savedMemories: res.reply.savedMemories || [],
+          options: alarmOptions,
+          runScript: true,
         });
         if (fromToast) {
           setTimeout(() => $("ai-toast-input")?.focus(), 20);
         }
       } else if (res?.error) {
+        const disabledOpts =
+          res.reason === "disabled"
+            ? [{ label: "打开 AI 设定", primary: true, onClick: () => api.command("settings") }]
+            : [];
         showAiToast({
           title: "✦ 星语 · 提示",
           text: res.error,
@@ -882,6 +1275,8 @@
           durationMs: 7000,
           withCue: false,
           keepComposer: fromToast,
+          allowComposerWhenDisabled: openedViaQuickChat,
+          options: disabledOpts,
         });
       }
     } finally {
@@ -894,7 +1289,8 @@
   }
 
   function openAiToastComposer() {
-    if ($("ai-toast").hidden || !snapshot?.settings?.aiEnabled) return;
+    const canOpen = Boolean(snapshot?.settings?.aiEnabled || openedViaQuickChat);
+    if ($("ai-toast").hidden || !canOpen) return;
     markUserInteraction();
     clearTimeout(aiToastTimer);
     const composer = $("ai-toast-composer");
@@ -908,7 +1304,34 @@
     }
   }
 
+  $("ai-toast").addEventListener("pointerenter", () => {
+    toastHovered = true;
+    clearTimeout(aiToastTimer);
+  });
+  $("ai-toast").addEventListener("pointerleave", () => {
+    toastHovered = false;
+    armAiToast();
+  });
+  $("ai-toast-body").addEventListener("click", () => {
+    if (toastRevealTimer) finishToastScriptImmediately();
+  });
   $("ai-toast-close").onclick = hideAiToast;
+  $("ai-toast-mem-undo").onclick = async () => {
+    if (!activeSavedMemories.length) return;
+    const btn = $("ai-toast-mem-undo");
+    btn.disabled = true;
+    const toUndo = [...activeSavedMemories];
+    activeSavedMemories = [];
+    try {
+      for (const entry of toUndo) {
+        await api.aiMemoryUndo(entry);
+      }
+      $("ai-toast-mem-text").textContent = "✦ 已撤销刚才记住的内容";
+      btn.hidden = true;
+    } catch {
+      btn.disabled = false;
+    }
+  };
   $("ai-toast-reply").onclick = openAiToastComposer;
   $("ai-toast-send").onclick = () => submitAI($("ai-toast-input"), { fromToast: true });
   $("ai-toast-input").addEventListener("pointerdown", () => api.focusWindow?.());
@@ -919,8 +1342,20 @@
       e.preventDefault();
       submitAI($("ai-toast-input"), { fromToast: true });
     } else if (e.key === "Escape") {
-      $("ai-toast-composer").hidden = true;
-      armAiToast();
+      e.preventDefault();
+      e.stopPropagation();
+      if (openedViaQuickChat) {
+        hideAiToast();
+      } else {
+        $("ai-toast-composer").hidden = true;
+        armAiToast();
+      }
+    }
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("ai-toast").hidden) {
+      e.preventDefault();
+      hideAiToast();
     }
   });
   $("ai-toast-open").onclick = () => {
@@ -937,10 +1372,6 @@
     api.focusWindow?.();
     setTimeout(() => $("ai-input")?.focus(), 40);
   };
-  $("ai-toast").addEventListener("pointerenter", () => clearTimeout(aiToastTimer));
-  $("ai-toast").addEventListener("pointerleave", () => {
-    if (!$("ai-toast").hidden && $("ai-toast").dataset.open === "true") armAiToast();
-  });
 
   $("ai-send").onclick = () => submitAI($("ai-input"), { fromToast: false });
   $("ai-input").addEventListener("pointerdown", () => api.focusWindow?.());
@@ -1272,21 +1703,92 @@
   api.onAiReply((reply) => {
     if (!reply?.text || (!snapshot?.settings.aiEnabled && !reply.sourceTitle)) return;
     markUserInteraction();
-    applyMoodReaction(reply.mood, false);
-    const modelLabel = formatReplyModelMeta(reply);
+    const isProactive = !reply.sourceTitle;
+    const modelLabel = formatReplyModelMeta(reply, isProactive);
     const triggerTitles = {
       "away-nudge": "✦ 星语 · 欢迎回来",
       "late-night-care": "✦ 星语 · 熬夜查岗",
       "work-break-care": "✦ 星语 · 喝水休息",
       "app-switch-tease": "✦ 星语 · 抓到摸鱼",
+      "quota-low": "✦ 星语 · 额度提醒",
     };
     const defaultTitle = triggerTitles[reply.trigger] || "✦ 星语 · 主动搭话";
     showAiToast({
       title: reply.sourceTitle || defaultTitle,
       text: reply.text,
       mood: reply.mood,
-      meta: reply.sourceTitle ? modelLabel : `${modelLabel} · 主动`,
+      cues: reply.cues || [],
+      meta: modelLabel,
       durationMs: 14000,
+      options: buildCareOptions(reply.trigger),
+      runScript: true,
+    });
+  });
+
+  api.onOpenQuickChat?.(() => {
+    markUserInteraction();
+    openedViaQuickChat = true;
+    const aiOn = Boolean(snapshot?.settings?.aiEnabled);
+    const inputEl = $("ai-toast-input");
+    if (inputEl) {
+      inputEl.value = "";
+      inputEl.placeholder = aiOn ? "和本喵聊两句，或输入“20分钟后提醒我喝水”…" : "未启用 AI，但可直接设闹钟（如：20分钟后提醒我喝水）";
+    }
+    showAiToast({
+      title: aiOn ? "✦ 找星语聊聊" : "✦ 快速本地闹钟 / 聊天",
+      text: aiOn
+        ? "我在呢！想聊点什么，或者直接说“20分钟后提醒我喝水”设闹钟~"
+        : "当前尚未开启 AI 伴侣，不过可以直接在下方输入“20分钟后提醒我喝水”免费设本地闹钟哦~",
+      mood: "",
+      meta: aiOn ? "Esc 收起 · 本地闹钟 0 Token" : "本地闹钟可用 · Esc 收起",
+      durationMs: 0,
+      withCue: false,
+      keepComposer: true,
+      allowComposerWhenDisabled: true,
+      options: aiOn ? [] : [{ label: "打开 AI 设定", primary: true, onClick: () => api.command("settings") }],
+    });
+    setTimeout(() => $("ai-toast-input")?.focus(), 30);
+  });
+
+  api.onAlarmFired?.((payload) => {
+    const alarm = payload?.alarm;
+    if (!alarm) return;
+    markUserInteraction();
+    openedViaQuickChat = true;
+    triggerOneShot("原地敲击桌面互动", { priority: "ai", withAudio: false });
+    const prefix = payload.missed ? "刚才错过的提醒" : "闹钟到点啦";
+    showAiToast({
+      title: `✦ ${prefix}`,
+      text: `${alarm.timeLabel} · 「${alarm.label}」时间到啦，别忘记哦！`,
+      mood: "proud",
+      meta: alarm.repeat === "daily" ? "每日重复闹钟 · 0 Token" : "本地闹钟 · 0 Token",
+      durationMs: 0,
+      withCue: true,
+      options: [
+        {
+          label: "知道了",
+          primary: true,
+          onClick: () => {
+            triggerOneShot(pickActTagAction("happy") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
+            hideAiToast();
+          },
+        },
+        {
+          label: "5 分钟后再叫我",
+          onClick: async () => {
+            const res = await api.alarmSnooze?.({ label: alarm.label, minutes: 5 });
+            const t = res?.alarm?.timeLabel ? `（${res.alarm.timeLabel}）` : "";
+            showAiToast({
+              title: "✦ 已顺延 5 分钟",
+              text: `好哒~ 5 分钟后${t}再敲桌叫你「${alarm.label}」！`,
+              mood: "shy",
+              meta: "本地闹钟 · 0 Token",
+              durationMs: 4500,
+              withCue: false,
+            });
+          },
+        },
+      ],
     });
   });
 
@@ -1366,6 +1868,7 @@
     clearTimeout(hideAnimation);
     clearTimeout(aiToastTimer);
     clearTimeout(aiToastHideAnim);
+    stopToastScript();
     clearTimeout(eggTimer);
     clearTimeout(clickStreakTimer);
     clearIdleTimers();

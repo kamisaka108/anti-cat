@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS = {
   aiProactiveOn: true,
   aiScreenMetaOn: true,
   aiMemoryOn: true,
+  aiQuickChatHotkey: "CommandOrControl+Alt+C",
   aiCooldownMinutes: 8,
   aiDailyMaxCalls: 40,
   aiQuietStartHour: null,
@@ -59,6 +60,13 @@ const ALLOWED_PACKS = ["gemini"];
 const ALLOWED_FREQUENCIES = ["quiet", "normal", "lively"];
 const ALLOWED_AI_PROVIDERS = ["gemini-ai-studio", "ollama", "openai-compatible"];
 const ALLOWED_PATROL_RETURN_MODES = ["auto", "manual"];
+const ALLOWED_QUICK_CHAT_HOTKEYS = [
+  "CommandOrControl+Alt+C",
+  "CommandOrControl+Alt+Space",
+  "Alt+Shift+C",
+  "CommandOrControl+Shift+A",
+  "",
+];
 
 function clampStr(v, fallback = "", max = 256) {
   return typeof v === "string" ? v.trim().slice(0, max) : fallback;
@@ -121,6 +129,9 @@ class SettingsManager {
     s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);
     s.aiApiKey = clampStr(s.aiApiKey, "", 256);
     s.aiPersonaPrompt = clampStr(s.aiPersonaPrompt, "", 320);
+    s.aiQuickChatHotkey = ALLOWED_QUICK_CHAT_HOTKEYS.includes(s.aiQuickChatHotkey)
+      ? s.aiQuickChatHotkey
+      : DEFAULT_SETTINGS.aiQuickChatHotkey;
     s.aiCooldownMinutes = finite(s.aiCooldownMinutes, 8, 1, 120);
     s.aiDailyMaxCalls = finite(s.aiDailyMaxCalls, 40, 1, 500);
     s.aiQuietStartHour = finite(s.aiQuietStartHour, null, 0, 23);
@@ -158,4 +169,5 @@ module.exports = {
   ALLOWED_SOUND_SETS,
   ALLOWED_FREQUENCIES,
   ALLOWED_AI_PROVIDERS,
+  ALLOWED_QUICK_CHAT_HOTKEYS,
 };

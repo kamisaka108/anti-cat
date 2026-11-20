@@ -11,10 +11,37 @@
 <label><span>允许哨兵关键事件主动搭话（受冷却保护）</span><input id="aiProactiveOn" type="checkbox"></label>
 <label><span>允许无图感知当前活跃窗口标题</span><input id="aiScreenMetaOn" type="checkbox"></label>
 <label><span>允许轻量本地陪伴记忆（记住常用称呼、近况与作息）</span><input id="aiMemoryOn" type="checkbox"></label>
+<label>全局快速聊天 / 设闹钟热键<select id="aiQuickChatHotkey"><option value="CommandOrControl+Alt+C">Ctrl + Alt + C（默认）</option><option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option><option value="Alt+Shift+C">Alt + Shift + C</option><option value="CommandOrControl+Shift+A">Ctrl + Shift + A</option><option value="">关闭热键</option></select></label>
 <label class="field-stack"><span>猫娘人设性格提示词（留空则使用默认星语傲娇元气设定）</span><textarea id="aiPersonaPrompt" rows="3" maxlength="320" placeholder="例：你是粘人嘴硬、爱喊我笨蛋主人的星空猫娘，说话带一点温柔调侃，偶尔撒娇要摸摸头…"></textarea></label>
 <label>主动搭话冷却 (分钟)<input id="aiCooldownMinutes" type="number" min="1" max="120" step="1"></label>
 <label>每日调用次数上限<input id="aiDailyMaxCalls" type="number" min="1" max="500" step="1"></label>
-<div class="actions"><button id="ai-test" type="button">测试 AI 连通性</button><button id="ai-memory-clear" type="button">清空陪伴记忆</button><span id="ai-status-text">未启用 · 0 API 消耗</span></div>
+<div class="actions"><button id="ai-test" type="button">测试 AI 连通性</button><button id="ai-memory-toggle" type="button">管理陪伴记忆</button><button id="alarm-toggle" type="button">管理本地闹钟</button><button id="ai-memory-clear" type="button">清空陪伴记忆</button><span id="ai-status-text">未启用 · 0 API 消耗</span></div>
+<div id="alarm-drawer" class="mem-drawer" hidden>
+  <div class="mem-group">
+    <div class="mem-group__head"><strong>快速新建本地闹钟（0 API 消耗）</strong><span id="hotkey-status"></span></div>
+    <div class="actions"><button type="button" data-alarm-quick="15">+15 分钟</button><button type="button" data-alarm-quick="30">+30 分钟</button><button type="button" data-alarm-quick="60">+1 小时</button></div>
+    <div class="mem-add-row"><input id="alarm-label-input" type="text" maxlength="40" placeholder="提醒事项，如：喝水休息"><input id="alarm-time-input" type="time" aria-label="提醒时刻"><button id="alarm-add-btn" type="button">添加</button></div>
+    <span id="alarm-status" class="mem-empty"></span>
+  </div>
+  <div class="mem-group">
+    <div class="mem-group__head"><strong>当前活跃闹钟</strong><span>桌宠退出期间不响铃，重启 30 分钟内自动补提醒</span></div>
+    <div id="alarm-list" class="mem-auto"></div>
+  </div>
+</div>
+<div id="ai-memory-drawer" class="mem-drawer" hidden>
+  <div class="mem-group">
+    <div class="mem-group__head"><strong>长期画像</strong><span>不随 14 天滚动覆盖</span></div>
+    <label>常用称呼<input id="mem-callMe" type="text" maxlength="12" placeholder="例：主人 / 船长"></label>
+    <label class="field-stack"><span>近期主线 / 关于我</span><textarea id="mem-aboutMe" rows="2" maxlength="100" placeholder="例：最近在折腾桌宠和 AI 工具"></textarea></label>
+    <label class="field-stack"><span>聊天雷区 / 边界</span><textarea id="mem-boundaries" rows="2" maxlength="80" placeholder="例：工作忙时别连环催、平时别报时"></textarea></label>
+    <div class="mem-sub"><span>喜好标签（最多 6 条）</span><div id="mem-prefs-list" class="mem-chips"></div><div class="mem-add-row"><input id="mem-pref-input" type="text" maxlength="24" placeholder="添加喜好，如：冰美式"><button id="mem-pref-add" type="button">添加</button></div></div>
+    <div class="actions"><button id="mem-profile-save" type="button">保存长期画像</button><span id="mem-status"></span></div>
+  </div>
+  <div class="mem-group">
+    <div class="mem-group__head"><strong>自动记录</strong><span>14 天自然遗忘 · 点击 × 可单条删除</span></div>
+    <div id="mem-auto-list" class="mem-auto"></div>
+  </div>
+</div>
 </section>
 <section><h2>气泡与用量</h2><label><span>显示气泡</span><input id="bubbleOn" type="checkbox"></label><label><span>显示 Claude / GPT (3P) 周额度</span><input id="showThirdPartyQuota" type="checkbox"></label><label><span>新模型步骤的用量提示</span><input id="turnCostOn" type="checkbox"></label><label>提示停留<select id="turnCostDurationMs"><option value="3000">3 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option><option value="0">直到主动收起</option></select></label></section>
 <section><h2>猫娘彩蛋</h2><label><span>偶尔得意或委屈一下</span><input id="easterEggs" type="checkbox"></label><label><span>离开窗口 6–10 分钟后在屏内巡逻捣乱</span><input id="awayPatrolOn" type="checkbox"></label><label>切回后回位方式<select id="awayPatrolReturnMode"><option value="auto">吓一跳并自己跑回原位</option><option value="manual">留在原地等我手动拖回</option></select></label><button id="preview-reaction">看看表情</button></section><section><h2>原声音效</h2><label><span>启用音效</span><input id="sound" type="checkbox"></label><label><span>角色动作语音 (.m4a)</span><input id="actionAudio" type="checkbox"></label><label>音色<select id="soundSet"></select></label><label>音量<input id="volume" type="range" min="0" max="100"><output id="volume-value"></output></label><div class="actions"><button id="audition">试听一组</button><span id="audio-note">默认静音</span></div></section>

@@ -20,6 +20,8 @@
 <section class="agy-ai-toast interactive" id="ai-toast" role="status" aria-live="polite" hidden data-point="right">
   <div class="agy-ai-toast__head"><span id="ai-toast-title">✦ 星语回复</span><div class="agy-ai-toast__head-right"><span class="agy-ai-toast__badge" id="ai-toast-mood" hidden></span><button id="ai-toast-close" type="button" aria-label="关闭回复提示">×</button></div></div>
   <div class="agy-ai-toast__body" id="ai-toast-body"></div>
+  <div class="agy-ai-toast__mem" id="ai-toast-mem" hidden><span id="ai-toast-mem-text"></span><button id="ai-toast-mem-undo" type="button">撤销</button></div>
+  <div class="agy-ai-toast__options" id="ai-toast-options" hidden></div>
   <div class="agy-ai-toast__composer" id="ai-toast-composer" hidden>
     <input id="ai-toast-input" type="text" maxlength="200" placeholder="顺着这句继续聊…" aria-label="在回复气泡中继续向 AI 猫娘提问">
     <button id="ai-toast-send" type="button">发</button>

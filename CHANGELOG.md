@@ -1,5 +1,20 @@
 # 更新记录
 
+## 1.6.0 · 透明陪伴记忆 v2、全局快聊热键与纯本地 0 Token 闹钟、话术动作编排与轻互动选项气泡 / 2026-11-20
+
+- **轻量陪伴记忆透明化升级（`schema v2`，[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：
+  - `ai-memory.json` 无损升级至双层结构 `schemaVersion: 2`：长期稳定画像（`callMe / aboutMe / preferences / boundaries`）永不过期，短期 `recentTopics` 与 `careNotes` 支持 **14 天自然遗忘衰减**；继续严格拦截密钥/路径/URL，并守住日常闲聊与 IDE 任务的意图隔离。
+  - 采用克制的双通道记事：纯本地 0 Token 解析显式记事指令，且仅当用户发言命中明确记事意图词时才动态附加可选 `[mem:...]` 规则（防模板化）；新记忆落盘时在气泡内呈现 **`✦ 已记住：xxx [撤销]`** 支持一键回滚。
+  - 设置页「AI 伴侣设定」新增默认折叠抽屉 **「管理陪伴记忆」**，可直接编辑长期画像、增删喜好标签，并对自动记录的备注、近期任务、常去应用与熬夜统计逐条 `×` 删除。
+- **全局快速聊天气泡 ＋ 纯本地 0 Token 闹钟提醒（[alarm-manager.cjs](Antigravity-Cat-Widget/src/domain/alarm-manager.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 新增可配置全局热键（默认 **`Ctrl + Alt + C`**，设置页支持切换/关闭并实时显示占用状态；托盘同步新增入口），复用 `#ai-toast-composer` 随时一键开口；`hostWindowOnly` 下通过 `quickChatPinned` 临时浮出租约自动暂停巡逻并安全回退到工作区角落，`Esc` 或关闭气泡后完整归还原隐显与置顶态（修复普通回复按 `Esc` 冒泡误关整张气泡与重复监听残留）。
+  - 新增纯本地 `AlarmManager`（`alarms.json`，上限 20 条，单一定时器 6h 分段零轮询）：在调远程模型之前拦截中英文自然语言闹钟指令（支持相对时长、绝对时刻、口语 `晚上/今晚/明晚 12 点` 午夜零点、`每天` 重复及查询/取消，严格拒绝过去叙述防误判），**无 API Key 或断网也可 0 Token 直接使用**，确认气泡附带 **`[撤销此闹钟]`**。
+  - 接入 `powerMonitor.resume` 与启动休眠补偿（错过 ≤30 分钟温和补报、>30 分钟一次性过期、`daily` 滚动次日）；到点播放 `原地敲击桌面互动` + 常驻气泡（`知道了` / `5 分钟后再叫我`），隐藏或非前台时同步推送 Windows 系统通知；设置页新增折叠抽屉 **「管理本地闹钟」**。
+- **话术内嵌短词动作编排 ＋ 关怀轻互动选项气泡（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json)）**：
+  - 开放 8 个受控短词 `[act:happy/proud/shy/angry/worry/think/cheer/sleepy]`（向下兼容 `[mood:...]`，非法标签全部清洗剥离，并修复原 `worry` 映射缺失动作名的隐患）；多段动作提前 `preload` 第二段精灵表（守住 `maxCachedSheets: 3`），以 `12fps` 轻出字并强制首段至少演满 `2.4s` 再平滑接续第二段、全程 `withAudio: false` 防叠音；支持点击正文立即快进与 `reducedMotion` 静态降级。
+  - 熬夜查岗、久坐喝水、离开回来/摸鱼吐槽、额度预警气泡新增 **0 Token 场景预设胶囊按钮**（支持直接联动本地闹钟设置 `20/30 分钟` 提醒），常规回复底栏 `#ai-toast-meta` 精简为轻量陪伴标签（仅自动顺延时展示模型切换来源）。
+- **文档与测试**：归档 [V1_6_UPGRADE_GUIDE.md](docs/V1_6_UPGRADE_GUIDE.md)；单元测试扩充至 **80 项**全绿，并通过 Electron 端到端运行时校验 `npm run verify:runtime`。
+
 ## 1.5.1 · 拎起炸毛抗议交互、对话去模板与网络快失败优化 / 2026-11-20
 
 - **拎起“炸毛抗议”与松手轻压反馈（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[sprite-player.js](Antigravity-Cat-Widget/src/renderer/sprite-player.js)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json)）**：

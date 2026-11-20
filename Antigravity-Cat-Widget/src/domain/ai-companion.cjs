@@ -38,6 +38,11 @@ class AICompanion {
     this.memoryStore?.clear();
   }
 
+  undoMemory(entry) {
+    if (!this.memoryStore) return { ok: false, snapshot: null };
+    return this.memoryStore.undoMemoryEntry(entry);
+  }
+
   pushHistory(role, text) {
     this.history.push({ role, text: String(text || "").slice(0, 180) });
     if (this.history.length > 8) this.history = this.history.slice(-8);
@@ -79,11 +84,13 @@ class AICompanion {
     try {
       const isWorkTrigger = trigger === "task-complete" || trigger === "task-error";
       const isAppTrigger = trigger === "away-nudge" || trigger === "app-switch-tease";
-      const wantsWorkManual = isManual && detectManualIntents(userQuestion).wantsWork;
+      const manualIntents = isManual ? detectManualIntents(userQuestion) : { wantsWork: false, wantsMemory: false };
+      const wantsWorkManual = Boolean(manualIntents.wantsWork);
       const needsScreenMeta = isWorkTrigger || isAppTrigger || wantsWorkManual;
       const screenMeta =
         needsScreenMeta && settings.aiScreenMetaOn !== false ? await this.screenSense.readActiveWindow() : {};
       const memoryEnabled = Boolean(this.memoryStore && settings.aiMemoryOn !== false);
+      const allowMemoryTag = Boolean(memoryEnabled && isManual && manualIntents.wantsMemory);
       if (memoryEnabled) {
         if (isWorkTrigger && contextSummary?.userTopic) this.memoryStore.recordTopic(contextSummary.userTopic);
         if (awayInfo?.awayScreenMeta) this.memoryStore.recordAppHabit(awayInfo.awayScreenMeta);
@@ -99,7 +106,7 @@ class AICompanion {
         awayInfo,
         careInfo,
         memoryDigest: memoryEnabled
-          ? this.memoryStore.formatDigest(150, {
+          ? this.memoryStore.formatDigest(200, {
               includeTopics: isWorkTrigger || wantsWorkManual,
               includeHabits: isAppTrigger,
             })
@@ -134,6 +141,7 @@ class AICompanion {
             provider,
             model: candidateModel,
             customPersona: settings.aiPersonaPrompt || "",
+            allowMemoryTag,
             endpoint: settings.aiEndpoint,
             apiKey: settings.aiApiKey,
             userText: compactPrompt,
@@ -169,8 +177,20 @@ class AICompanion {
       if (!isManual) this.sentinel.markProactiveEvent(trigger);
       if (userQuestion) this.pushHistory("user", userQuestion);
       this.pushHistory("assistant", reply.text);
+      const savedMemories = [];
       if (memoryEnabled) {
-        if (isManual) this.memoryStore.recordDialog(userQuestion, reply.text);
+        if (isManual) {
+          const rec = this.memoryStore.recordDialog(userQuestion, reply.text);
+          if (Array.isArray(rec?.savedEntries)) savedMemories.push(...rec.savedEntries);
+          if (allowMemoryTag && Array.isArray(reply.memoryTags) && reply.memoryTags.length > 0) {
+            const tag = reply.memoryTags[0];
+            const already = savedMemories.some((e) => e.value === tag.value);
+            if (!already) {
+              const applied = this.memoryStore.applyModelMemoryTag(tag.kind, tag.value);
+              if (applied) savedMemories.push(applied);
+            }
+          }
+        }
         if (trigger === "late-night-care") this.memoryStore.markLateNight(careInfo?.nightKey);
         if (trigger === "work-break-care") this.memoryStore.markWorkBreak();
       }
@@ -178,9 +198,11 @@ class AICompanion {
       this.lastReply = {
         text: reply.text,
         mood: reply.mood,
+        cues: Array.isArray(reply.cues) && reply.cues.length ? reply.cues : undefined,
         model: usedModel,
         fallbackFrom: usedModel !== primaryModel ? primaryModel : null,
         trigger,
+        savedMemories: savedMemories.length ? savedMemories : undefined,
         at: Date.now(),
       };
       return { ok: true, reply: this.lastReply, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };

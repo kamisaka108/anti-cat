@@ -12,6 +12,26 @@ contextBridge.exposeInMainWorld("widgetApi", {
   aiAsk: (payload) => ipcRenderer.invoke("widget:ai-ask", payload),
   aiTest: () => ipcRenderer.invoke("widget:ai-test"),
   aiMemoryClear: () => ipcRenderer.invoke("widget:ai-memory-clear"),
+  aiMemoryGet: () => ipcRenderer.invoke("widget:ai-memory-get"),
+  aiMemoryUpdate: (partial) => ipcRenderer.invoke("widget:ai-memory-update", partial),
+  aiMemoryDeleteItem: (payload) => ipcRenderer.invoke("widget:ai-memory-delete-item", payload),
+  aiMemoryUndo: (entry) => ipcRenderer.invoke("widget:ai-memory-undo", entry),
+  alarmList: () => ipcRenderer.invoke("widget:alarm-list"),
+  alarmAdd: (payload) => ipcRenderer.invoke("widget:alarm-add", payload),
+  alarmRemove: (id) => ipcRenderer.invoke("widget:alarm-remove", id),
+  alarmSnooze: (payload) => ipcRenderer.invoke("widget:alarm-snooze", payload),
+  careAction: (payload) => ipcRenderer.invoke("widget:care-action", payload),
+  quickChatClosed: () => ipcRenderer.send("widget:quick-chat-closed"),
+  onOpenQuickChat: (callback) => {
+    const h = (_e, data) => callback(data);
+    ipcRenderer.on("widget:open-quick-chat", h);
+    return () => ipcRenderer.removeListener("widget:open-quick-chat", h);
+  },
+  onAlarmFired: (callback) => {
+    const h = (_e, data) => callback(data);
+    ipcRenderer.on("widget:alarm-fired", h);
+    return () => ipcRenderer.removeListener("widget:alarm-fired", h);
+  },
   subscribe: (callback) => {
     const h = (_e, data) => callback(data);
     ipcRenderer.on("widget:snapshot", h);

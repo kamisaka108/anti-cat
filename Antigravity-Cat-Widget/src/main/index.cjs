@@ -14,6 +14,7 @@ const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
 const { AISentinel, AwayTracker } = require("../domain/ai-sentinel.cjs");
 const { AIMemoryStore, CareMonitor } = require("../domain/ai-memory.cjs");
+const { AlarmManager, parseLocalAlarmIntent } = require("../domain/alarm-manager.cjs");
 const { AwayPatrolController, STEP_INTERVAL_MS } = require("../domain/away-patrol.cjs");
 
 const dataDir = process.argv.find((a) => a.startsWith("--data-dir="))?.slice(11) || path.join(os.homedir(), ".antigravity-cat-widget");
@@ -71,7 +72,11 @@ if (!app.requestSingleInstanceLock()) {
   const pack = new CharacterPack();
 
   const memoryStore = new AIMemoryStore({ filePath: path.join(dataDir, "ai-memory.json") });
+  const alarmManager = new AlarmManager({ filePath: path.join(dataDir, "alarms.json") });
   const careMonitor = new CareMonitor({ lastWorkBreakAt: memoryStore.data.lastWorkBreakAt });
+  let quickChatPinned = false;
+  let activeQuickChatHotkey = "";
+  let quickChatHotkeyStatus = { accelerator: "", registered: false };
   const companion = new AICompanion({
     sentinel: new AISentinel({
       budgetPath: path.join(dataDir, "ai-budget.json"),
@@ -111,6 +116,8 @@ if (!app.requestSingleInstanceLock()) {
       persistentState: sm.persistentState,
       recentWork: adapter.lastActivity,
       aiState: companion.getState(s),
+      alarms: alarmManager.listActive(),
+      hotkeys: { quickChat: { ...quickChatHotkeyStatus } },
       patrol: patrol.getSnapshotPatrol(),
       dialogue: dialogue.lines,
       settings: s,
@@ -161,6 +168,7 @@ if (!app.requestSingleInstanceLock()) {
       !s.reducedMotion &&
       ["idle", "offline", "warning"].includes(sm.persistentState) &&
       !drag &&
+      !quickChatPinned &&
       win &&
       !win.isDestroyed()
     );
@@ -472,7 +480,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!win.isVisible()) win.showInactive();
       return;
     }
-    if (drag) return;
+    if (drag || quickChatPinned) return;
     const previousArea = hostArea;
     let state = foreground.state;
     if (state.bounds) state = { ...state, bounds: screen.screenToDipRect(null, state.bounds) };
@@ -601,6 +609,7 @@ if (!app.requestSingleInstanceLock()) {
       "aiProactiveOn",
       "aiScreenMetaOn",
       "aiMemoryOn",
+      "aiQuickChatHotkey",
       "aiCooldownMinutes",
       "aiDailyMaxCalls",
       "aiQuietStartHour",
@@ -631,11 +640,12 @@ if (!app.requestSingleInstanceLock()) {
           : safePosition(old.x + old.width - dim.width, old.y + old.height - dim.height, dim.width, dim.height);
         win.setBounds({ ...pos, ...dim });
       }
-      win.setAlwaysOnTop(!settings.get("hostWindowOnly") && settings.get("alwaysOnTop"));
-      win.setIgnoreMouseEvents(settings.get("clickThrough"), { forward: true });
+      win.setAlwaysOnTop(quickChatPinned || (!settings.get("hostWindowOnly") && settings.get("alwaysOnTop")));
+      win.setIgnoreMouseEvents(!quickChatPinned && settings.get("clickThrough"), { forward: true });
       syncVisibility();
     }
 
+    registerQuickChatHotkey();
     audio.setEnabled(settings.get("sound"));
     audio.setVolume(settings.get("volume"));
     audio.setPreset(settings.get("soundSet"));
@@ -685,12 +695,108 @@ if (!app.requestSingleInstanceLock()) {
     if (settings.get("hostWindowOnly") && !win.isVisible()) openSettings();
   }
 
+  function registerQuickChatHotkey() {
+    if (!app.isReady()) return;
+    if (activeQuickChatHotkey) {
+      try {
+        globalShortcut.unregister(activeQuickChatHotkey);
+      } catch {}
+      activeQuickChatHotkey = "";
+    }
+    const desired = settings.get("aiQuickChatHotkey") || "";
+    if (!desired) {
+      quickChatHotkeyStatus = { accelerator: "", registered: false };
+      return;
+    }
+    let ok = false;
+    try {
+      ok = globalShortcut.register(desired, () => openQuickChat({ reason: "hotkey" }));
+    } catch {
+      ok = false;
+    }
+    if (ok) activeQuickChatHotkey = desired;
+    quickChatHotkeyStatus = { accelerator: desired, registered: ok };
+  }
+
+  function pinWindowForOverlay() {
+    if (!win || win.isDestroyed()) createWindow();
+    if (patrol.isActive() || patrol.hiddenSnapPending) {
+      restoreFromPatrol();
+    }
+    quickChatPinned = true;
+    const hostHidden = settings.get("hostWindowOnly") && (!hostArea || !win.isVisible());
+    if (hostHidden) {
+      const dim = bounds(settings.get("scale"));
+      const pos = safePosition(settings.get("x"), settings.get("y"), dim.width, dim.height);
+      displayScale = settings.get("scale");
+      artShift = 0;
+      win.setBounds({ ...pos, ...dim });
+      win.setAlwaysOnTop(true);
+    }
+    if (settings.get("clickThrough")) {
+      win.setIgnoreMouseEvents(false);
+    }
+    win.show();
+    win.focus();
+  }
+
+  function releaseQuickChatPin() {
+    if (!quickChatPinned) return;
+    quickChatPinned = false;
+    if (!win || win.isDestroyed()) return;
+    win.setAlwaysOnTop(!settings.get("hostWindowOnly") && settings.get("alwaysOnTop"));
+    win.setIgnoreMouseEvents(settings.get("clickThrough"), { forward: true });
+    syncVisibility();
+    publish();
+  }
+
+  function openQuickChat({ reason = "hotkey" } = {}) {
+    pinWindowForOverlay();
+    send("widget:open-quick-chat", { reason });
+    publish();
+  }
+
+  function handleAlarmFired(ev) {
+    const alarm = ev?.alarm;
+    if (!alarm) return;
+    const hostBehind =
+      !win ||
+      win.isDestroyed() ||
+      !win.isVisible() ||
+      (foreground.state.kind !== "host" && foreground.state.kind !== "self") ||
+      foreground.state.behindForeground === true ||
+      foreground.state.hostFocused === false;
+    pinWindowForOverlay();
+    send("widget:alarm-fired", {
+      alarm,
+      missed: Boolean(ev.missed),
+    });
+    publish();
+    if (hostBehind && typeof Notification?.isSupported === "function" && Notification.isSupported()) {
+      try {
+        const title = ev.missed ? "✦ 喵言喵语 · 刚才错过的提醒" : "✦ 喵言喵语 · 闹钟到点啦";
+        const note = new Notification({ title, body: `${alarm.timeLabel} · ${alarm.label}`, silent: false });
+        note.on("click", () => {
+          if (win && !win.isDestroyed()) {
+            win.show();
+            win.focus();
+          }
+        });
+        note.show();
+      } catch {}
+    }
+  }
+
+  alarmManager.on("fired", handleAlarmFired);
+  alarmManager.on("changed", () => publish());
+
   function updateMenu() {
     if (!tray) return;
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "喵言喵语 · Gemini 桌宠", enabled: false },
         { label: "显示 / 唤回挂件", click: recall },
+        { label: "快速聊天 / 设闹钟", click: () => openQuickChat({ reason: "tray" }) },
         { label: "随机表演一个动作", click: () => send("widget:action", { actionId: pack.pickRandomAction(), force: true }) },
         { label: `动作图鉴 (${pack.listActions().length})`, submenu: actionMenuTemplate },
         {
@@ -774,8 +880,70 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("widget:ai-ask", async (e, payload) => {
     if (!trusted(e)) return null;
     const question = typeof payload?.question === "string" ? payload.question.trim() : "";
+
+    // Intercept local 0-Token alarm commands before remote AI (works even without API Key or offline).
+    const alarmIntent = parseLocalAlarmIntent(question, Date.now());
+    if (alarmIntent) {
+      let localReply = null;
+      if (alarmIntent.action === "add") {
+        const added = alarmManager.add(alarmIntent);
+        if (!added.ok) {
+          return { ok: false, error: added.error || "闹钟设置失败" };
+        }
+        const repeatTag = added.alarm.repeat === "daily" ? "（每天重复）" : "";
+        localReply = {
+          text: `好哒~ 已定好 ${added.alarm.timeLabel}${repeatTag} 提醒你「${added.alarm.label}」，到点本喵一定准时敲桌叫你！`,
+          mood: "proud",
+          model: "本地闹钟 · 0 Token",
+          localAlarm: { type: "added", alarm: added.alarm },
+          at: Date.now(),
+        };
+      } else if (alarmIntent.action === "list") {
+        const list = alarmManager.listActive();
+        const text = list.length
+          ? `当前共有 ${list.length} 个本地闹钟：` + list.slice(0, 5).map((a) => `${a.timeLabel}「${a.label}」`).join("、")
+          : "现在一个闹钟都没有哦，想设提醒直接告诉我比如“20分钟后提醒我喝水”~";
+        localReply = {
+          text,
+          mood: list.length ? "idle" : "shy",
+          model: "本地闹钟 · 0 Token",
+          localAlarm: { type: "list", count: list.length },
+          at: Date.now(),
+        };
+      } else if (alarmIntent.action === "clear-all") {
+        const cleared = alarmManager.clearAll();
+        localReply = {
+          text: cleared.count > 0 ? `好嘞，已经帮主人取消全部 ${cleared.count} 个本地闹钟啦~` : "本来就没有活跃闹钟需要取消哦~",
+          mood: "idle",
+          model: "本地闹钟 · 0 Token",
+          localAlarm: { type: "cleared", count: cleared.count },
+          at: Date.now(),
+        };
+      } else if (alarmIntent.action === "cancel-latest") {
+        const res = alarmManager.removeLatest();
+        localReply = {
+          text: res.ok ? `已帮主人取消刚才的闹钟「${res.removed.label}」啦~` : "现在没有可以取消的闹钟哦~",
+          mood: "idle",
+          model: "本地闹钟 · 0 Token",
+          localAlarm: { type: "removed", ok: res.ok },
+          at: Date.now(),
+        };
+      }
+      publish();
+      return { ok: true, local: true, reply: localReply };
+    }
+
+    const s = settings.getAll();
+    if (!s.aiEnabled) {
+      return {
+        ok: false,
+        reason: "disabled",
+        error: "AI 伴侣尚未启用（不过本地闹钟已可直接用，例如输入“20分钟后提醒我喝水”~）",
+      };
+    }
+
     const res = await companion.runQuery({
-      settings: settings.getAll(),
+      settings: s,
       trigger: "manual",
       userQuestion: question || "现在怎么样？",
       contextSummary: adapter.getContextSummary(),
@@ -805,6 +973,86 @@ if (!app.requestSingleInstanceLock()) {
     companion.clearMemory();
     publish();
     return companion.getState(settings.getAll());
+  });
+  ipcMain.handle("widget:ai-memory-get", (e) => {
+    if (!trusted(e)) return null;
+    return memoryStore.getSnapshot();
+  });
+  ipcMain.handle("widget:ai-memory-update", (e, partial) => {
+    if (!trusted(e)) return null;
+    const snap = memoryStore.updateProfile(partial);
+    publish();
+    return snap;
+  });
+  ipcMain.handle("widget:ai-memory-delete-item", (e, payload) => {
+    if (!trusted(e)) return null;
+    const res = memoryStore.deleteItem(payload);
+    publish();
+    return res;
+  });
+  ipcMain.handle("widget:ai-memory-undo", (e, entry) => {
+    if (!trusted(e)) return null;
+    const res = companion.undoMemory(entry);
+    publish();
+    return res;
+  });
+  ipcMain.handle("widget:alarm-list", (e) => (trusted(e) ? alarmManager.listActive() : null));
+  ipcMain.handle("widget:alarm-add", (e, payload) => {
+    if (!trusted(e)) return null;
+    let fireAt = payload?.fireAt;
+    if (!Number.isFinite(Number(fireAt)) && Number.isFinite(Number(payload?.delayMinutes))) {
+      fireAt = Date.now() + Math.max(1, Number(payload.delayMinutes)) * 60000;
+    }
+    const res = alarmManager.add({
+      label: payload?.label || "定好的提醒",
+      fireAt,
+      repeat: payload?.repeat === "daily" ? "daily" : "none",
+    });
+    publish();
+    return res;
+  });
+  ipcMain.handle("widget:alarm-remove", (e, id) => {
+    if (!trusted(e)) return null;
+    const res = alarmManager.remove(id);
+    publish();
+    return res;
+  });
+  ipcMain.handle("widget:alarm-snooze", (e, payload) => {
+    if (!trusted(e)) return null;
+    const res = alarmManager.snooze(payload?.label || payload?.id || "稍后提醒", payload?.minutes ?? 5);
+    publish();
+    return res;
+  });
+  ipcMain.handle("widget:care-action", (e, payload) => {
+    if (!trusted(e)) return null;
+    const kind = payload?.kind;
+    if (kind === "work-break-done") {
+      careMonitor.markWorkBreakHandled();
+      memoryStore.markWorkBreak();
+      publish();
+      return { ok: true };
+    }
+    if (kind === "snooze-care") {
+      const mins = Math.max(1, Math.min(180, Math.round(Number(payload?.delayMinutes) || 20)));
+      const added = alarmManager.add({
+        label: payload?.label || "休息提醒",
+        fireAt: Date.now() + mins * 60000,
+        repeat: "none",
+      });
+      if (payload?.trigger) companion.sentinel.markProactiveEvent(payload.trigger);
+      publish();
+      return added;
+    }
+    if (kind === "defer-proactive") {
+      if (payload?.trigger) companion.sentinel.markProactiveEvent(payload.trigger);
+      publish();
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+  ipcMain.on("widget:quick-chat-closed", (e) => {
+    if (!trusted(e)) return;
+    releaseQuickChatPin();
   });
 
   ipcMain.on("widget:play-action", (e, actionId) => {
@@ -1067,6 +1315,8 @@ if (!app.requestSingleInstanceLock()) {
       apply({ clickThrough: false });
       recall();
     });
+    registerQuickChatHotkey();
+    alarmManager.start();
     syncForegroundMonitor();
     audio.setEnabled(settings.get("sound"));
     audio.setVolume(settings.get("volume"));
@@ -1151,6 +1401,7 @@ if (!app.requestSingleInstanceLock()) {
       hostLayout = null;
       foreground.stop();
       show();
+      alarmManager.checkDue({ isResume: true });
       publish();
       if (win && !win.isDestroyed()) {
         win.webContents.send("widget:force-repaint");
@@ -1171,6 +1422,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     clearInterval(careTimer);
+    alarmManager.stop();
     clearAwayTimers();
     clearInterval(visualTimer);
     clearInterval(uptimeCheckTimer);

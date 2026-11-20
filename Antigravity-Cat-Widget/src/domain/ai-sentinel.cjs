@@ -216,6 +216,7 @@ const TIME_INTENT_RE =
 const WORK_INTENT_RE =
   /(?:代码|报错|错误|bug|任务|进度|项目|插件|文档|readme|窗口|屏幕|在干嘛|干什么|干嘛|写什么|工作|调试|测试|部署|编译)/i;
 const QUOTA_INTENT_RE = /(?:额度|配额|剩余|用量|余额|quota|还剩多少)/i;
+const MEMORY_INTENT_RE = /(?:记住|别忘了|记一下|讨厌|不喜欢|不要再|雷区|偏好|习惯|我平时|我最近在|以后叫我|喊我|称呼我)/;
 
 function formatLocalClock(nowInput = null) {
   const d = nowInput instanceof Date ? nowInput : Number.isFinite(nowInput) ? new Date(nowInput) : new Date();
@@ -236,6 +237,7 @@ function detectManualIntents(userQuestion = "") {
     wantsTime: TIME_INTENT_RE.test(q),
     wantsWork: WORK_INTENT_RE.test(q),
     wantsQuota: QUOTA_INTENT_RE.test(q),
+    wantsMemory: MEMORY_INTENT_RE.test(q),
   };
 }
 

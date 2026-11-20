@@ -32,6 +32,7 @@
     "aiProactiveOn",
     "aiScreenMetaOn",
     "aiMemoryOn",
+    "aiQuickChatHotkey",
     "aiCooldownMinutes",
     "aiDailyMaxCalls",
     "scale",
@@ -108,6 +109,17 @@
     $("source").textContent =
       (data.source.online ? "已找到 " + data.source.files + " 份日志" : "未检测到会话日志") + " · 本机只读";
     $("audio-note").textContent = data.settings.sound ? "已启用" : "已静音";
+    const hk = data.hotkeys?.quickChat;
+    if ($("hotkey-status")) {
+      $("hotkey-status").textContent = !hk?.accelerator
+        ? "热键已关闭"
+        : hk.registered
+          ? `热键可用 (${hk.accelerator.replace("CommandOrControl", "Ctrl")})`
+          : `热键被占用 (${hk.accelerator.replace("CommandOrControl", "Ctrl")})，可换一个`;
+    }
+    if ($("alarm-drawer") && !$("alarm-drawer").hidden && Array.isArray(data.alarms)) {
+      renderAlarmList(data.alarms);
+    }
   }
 
   function stop() {
@@ -150,11 +162,262 @@
     }
   };
 
+  let memSnapshot = null;
+  let memDraftPrefs = [];
+
+  function renderMemoryDrawer(snap) {
+    memSnapshot = snap;
+    if (!snap) return;
+    const p = snap.profile || {};
+    $("mem-callMe").value = p.callMe || "";
+    $("mem-aboutMe").value = p.aboutMe || "";
+    $("mem-boundaries").value = p.boundaries || "";
+    memDraftPrefs = Array.isArray(p.preferences) ? [...p.preferences] : [];
+    renderPrefChips();
+
+    const autoEl = $("mem-auto-list");
+    autoEl.textContent = "";
+    const items = [];
+    for (const n of snap.careNotes || []) {
+      items.push({ tag: "备注", text: n.text, category: "note", id: n.key });
+    }
+    for (const t of snap.recentTopics || []) {
+      items.push({ tag: "近期任务", text: t.text, category: "topic", id: t.text });
+    }
+    for (const h of snap.appHabits || []) {
+      items.push({ tag: "常去应用", text: `${h.app} (${h.kind} · ${h.count} 次)`, category: "habit", id: h.id });
+    }
+    if (snap.lateNightDays > 0) {
+      items.push({ tag: "作息", text: `累计深夜熬夜 ${snap.lateNightDays} 晚`, category: "lateNight", id: "lateNight" });
+    }
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "mem-empty";
+      empty.textContent = "暂无自动采集的短期记录。";
+      autoEl.append(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "mem-auto-row";
+      const label = document.createElement("span");
+      const badge = document.createElement("small");
+      badge.textContent = `[${item.tag}]`;
+      label.append(badge, document.createTextNode(item.text));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "×";
+      del.setAttribute("aria-label", `删除${item.tag}`);
+      del.onclick = async () => {
+        del.disabled = true;
+        try {
+          const res = await api.aiMemoryDeleteItem({ category: item.category, id: item.id });
+          if (res?.snapshot) renderMemoryDrawer(res.snapshot);
+          $("mem-status").textContent = "已删除该条记录";
+        } catch {
+          $("mem-status").textContent = "删除失败，请重试";
+          del.disabled = false;
+        }
+      };
+      row.append(label, del);
+      autoEl.append(row);
+    }
+  }
+
+  function renderPrefChips() {
+    const list = $("mem-prefs-list");
+    list.textContent = "";
+    if (!memDraftPrefs.length) {
+      const empty = document.createElement("span");
+      empty.className = "mem-empty";
+      empty.textContent = "暂无喜好标签";
+      list.append(empty);
+      return;
+    }
+    for (const pref of memDraftPrefs) {
+      const chip = document.createElement("span");
+      chip.className = "mem-chip";
+      chip.append(document.createTextNode(pref));
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "×";
+      rm.setAttribute("aria-label", `移除 ${pref}`);
+      rm.onclick = () => {
+        memDraftPrefs = memDraftPrefs.filter((x) => x !== pref);
+        renderPrefChips();
+      };
+      chip.append(rm);
+      list.append(chip);
+    }
+  }
+
+  async function refreshMemoryDrawer() {
+    try {
+      const snap = await api.aiMemoryGet();
+      renderMemoryDrawer(snap);
+    } catch {
+      $("mem-status").textContent = "读取陪伴记忆失败";
+    }
+  }
+
+  $("ai-memory-toggle").onclick = async () => {
+    const drawer = $("ai-memory-drawer");
+    const willOpen = drawer.hidden;
+    drawer.hidden = !willOpen;
+    $("ai-memory-toggle").textContent = willOpen ? "收起陪伴记忆" : "管理陪伴记忆";
+    if (willOpen) {
+      $("mem-status").textContent = "";
+      await refreshMemoryDrawer();
+    }
+  };
+
+  function addDraftPref() {
+    const input = $("mem-pref-input");
+    const val = input.value.trim().slice(0, 24);
+    if (!val) return;
+    if (memDraftPrefs.length >= 6) {
+      $("mem-status").textContent = "最多保留 6 条喜好标签";
+      return;
+    }
+    if (!memDraftPrefs.includes(val)) {
+      memDraftPrefs.push(val);
+      renderPrefChips();
+    }
+    input.value = "";
+  }
+
+  $("mem-pref-add").onclick = addDraftPref;
+  $("mem-pref-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addDraftPref();
+    }
+  });
+
+  $("mem-profile-save").onclick = async () => {
+    $("mem-profile-save").disabled = true;
+    try {
+      const snap = await api.aiMemoryUpdate({
+        callMe: $("mem-callMe").value,
+        aboutMe: $("mem-aboutMe").value,
+        boundaries: $("mem-boundaries").value,
+        preferences: memDraftPrefs,
+      });
+      renderMemoryDrawer(snap);
+      $("mem-status").textContent = "长期画像已保存";
+    } catch {
+      $("mem-status").textContent = "保存画像失败";
+    } finally {
+      $("mem-profile-save").disabled = false;
+    }
+  };
+
+  function renderAlarmList(alarms = []) {
+    const listEl = $("alarm-list");
+    if (!listEl) return;
+    listEl.textContent = "";
+    if (!alarms.length) {
+      const empty = document.createElement("p");
+      empty.className = "mem-empty";
+      empty.textContent = "暂无活跃闹钟，可直接按热键说“20分钟后提醒我喝水”或点上方按钮新建。";
+      listEl.append(empty);
+      return;
+    }
+    for (const a of alarms) {
+      const row = document.createElement("div");
+      row.className = "mem-auto-row";
+      const label = document.createElement("span");
+      const badge = document.createElement("small");
+      badge.textContent = `[${a.timeLabel}${a.repeat === "daily" ? " · 每天" : ""}]`;
+      label.append(badge, document.createTextNode(a.label));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "×";
+      del.setAttribute("aria-label", `删除闹钟 ${a.label}`);
+      del.onclick = async () => {
+        del.disabled = true;
+        try {
+          const res = await api.alarmRemove(a.id);
+          renderAlarmList(res?.alarms || []);
+          $("alarm-status").textContent = "已删除该闹钟";
+        } catch {
+          $("alarm-status").textContent = "删除失败，请重试";
+          del.disabled = false;
+        }
+      };
+      row.append(label, del);
+      listEl.append(row);
+    }
+  }
+
+  $("alarm-toggle").onclick = async () => {
+    const drawer = $("alarm-drawer");
+    const willOpen = drawer.hidden;
+    drawer.hidden = !willOpen;
+    $("alarm-toggle").textContent = willOpen ? "收起本地闹钟" : "管理本地闹钟";
+    if (willOpen) {
+      $("alarm-status").textContent = "";
+      try {
+        const list = await api.alarmList();
+        renderAlarmList(list || []);
+      } catch {
+        $("alarm-status").textContent = "读取闹钟失败";
+      }
+    }
+  };
+
+  for (const btn of document.querySelectorAll("[data-alarm-quick]")) {
+    btn.addEventListener("click", async () => {
+      const mins = Number(btn.getAttribute("data-alarm-quick")) || 15;
+      const customLabel = $("alarm-label-input").value.trim() || `${mins} 分钟提醒`;
+      btn.disabled = true;
+      try {
+        const res = await api.alarmAdd({ delayMinutes: mins, label: customLabel });
+        if (res?.ok) {
+          $("alarm-label-input").value = "";
+          renderAlarmList(res.alarms || []);
+          $("alarm-status").textContent = `已添加 ${res.alarm.timeLabel}「${res.alarm.label}」`;
+        } else {
+          $("alarm-status").textContent = res?.error || "添加失败";
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  $("alarm-add-btn").onclick = async () => {
+    const timeVal = $("alarm-time-input").value;
+    const label = $("alarm-label-input").value.trim() || "定好的提醒";
+    if (!timeVal || !/^\d{2}:\d{2}$/.test(timeVal)) {
+      $("alarm-status").textContent = "请先选择提醒时刻，或点击上方快捷按钮";
+      return;
+    }
+    const [hh, mm] = timeVal.split(":").map(Number);
+    const now = new Date();
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+    if (target.getTime() <= Date.now() + 1000) target.setDate(target.getDate() + 1);
+    $("alarm-add-btn").disabled = true;
+    try {
+      const res = await api.alarmAdd({ fireAt: target.getTime(), label });
+      if (res?.ok) {
+        $("alarm-label-input").value = "";
+        renderAlarmList(res.alarms || []);
+        $("alarm-status").textContent = `已添加 ${res.alarm.timeLabel}「${res.alarm.label}」`;
+      } else {
+        $("alarm-status").textContent = res?.error || "添加失败";
+      }
+    } finally {
+      $("alarm-add-btn").disabled = false;
+    }
+  };
+
   $("ai-memory-clear").onclick = async () => {
     $("ai-memory-clear").disabled = true;
     try {
       await api.aiMemoryClear();
       $("saved").textContent = "已清空本地陪伴记忆";
+      if (!$("ai-memory-drawer").hidden) await refreshMemoryDrawer();
     } catch {
       $("saved").textContent = "清空失败，请重试";
     } finally {

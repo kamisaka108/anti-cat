@@ -20,36 +20,102 @@ function resolveGeminiThinkingConfig(modelId) {
   return null;
 }
 
-function buildSystemPrompt(customPersona = "") {
+function buildSystemPrompt(customPersona = "", { allowMemoryTag = false } = {}) {
   const cleanedPersona = typeof customPersona === "string" ? customPersona.trim().slice(0, 320) : "";
   const personaLine = cleanedPersona
     ? `作为用户的桌面猫娘伴侣，请严格按以下人设与说话口吻回应：\n${cleanedPersona}`
     : DEFAULT_PERSONA;
-  return [
+  const lines = [
     personaLine,
     "用简短自然、富含情绪价值的 1~2 句中文回应（不超过 65 个字），每次自然变化语气与表达，不要套用固定模板或重复上一轮句式。",
     "用户日常闲聊时请直接顺着用户说的话自然接梗互动；附带的[陪伴记忆]或[背景参考]仅在与当前话题相关时自然参考，无关时不要硬扯，也不要把主人在 IDE 里做的工作当成你自己完成的。",
     "平时不要主动报时；只有当用户问及时间，或处于深夜/关怀提醒且上下文给出了「本地时间」时，才可自然提及且必须严格按该时间说，严禁自行编造或估算错误时间。",
-    "如需联动表情动作，请在末尾追加一个标签：[mood:proud]、[mood:thinking]、[mood:shy]、[mood:worry] 或 [mood:idle]。",
-  ].join("\n");
+    "如需联动动作，可在句中或末尾穿插 1~2 个短标签：[act:happy]、[act:proud]、[act:shy]、[act:angry]、[act:worry]、[act:think]、[act:cheer] 或 [act:sleepy]（亦兼容末尾 [mood:...]）。",
+  ];
+  if (allowMemoryTag) {
+    lines.push("仅当用户明确叮嘱记住某项长期喜好、称呼、习惯或雷区时，才可在末尾额外追加至多一个 [mem:pref:简短内容] 或 [mem:note:简短内容]（无须记忆则不要输出）。");
+  }
+  return lines.join("\n");
 }
 
 const DEFAULT_SYSTEM_PROMPT = buildSystemPrompt("");
 
 const ALLOWED_MOODS = new Set(["proud", "thinking", "shy", "worry", "idle"]);
+const ALLOWED_MEM_KINDS = new Set(["pref", "note", "call", "bound"]);
+const ALLOWED_ACTS = new Set(["happy", "proud", "shy", "angry", "worry", "think", "cheer", "sleepy"]);
+const ACT_TO_MOOD = {
+  happy: "proud",
+  proud: "proud",
+  cheer: "proud",
+  shy: "shy",
+  angry: "worry",
+  worry: "worry",
+  sleepy: "worry",
+  think: "thinking",
+};
 
-function parseMoodReply(rawText) {
+function parseCompanionReply(rawText) {
   const text = String(rawText || "").trim();
-  let mood = "idle";
-  const cleaned = text
-    .replace(/\[(?:mood:)?(proud|thinking|shy|worry|idle)\]/gi, (_m, tag) => {
-      const low = String(tag || "").toLowerCase();
-      if (ALLOWED_MOODS.has(low)) mood = low;
+  let explicitMood = null;
+  const memoryTags = [];
+  const rawCues = [];
+
+  // Strip [mem:...] and [mood:...] first while recording their semantic metadata.
+  const withoutMeta = text
+    .replace(/\[mem:([a-z]+):([^\]\r\n]{1,48})\]/gi, (_m, kind, val) => {
+      const k = String(kind || "").toLowerCase();
+      const v = String(val || "").trim();
+      if (ALLOWED_MEM_KINDS.has(k) && v && memoryTags.length < 1) {
+        memoryTags.push({ kind: k, value: v });
+      }
       return "";
     })
-    .replace(/\s+/g, " ")
-    .trim();
-  return { text: cleaned || "喵？刚才信号飘走啦，再叫我一次试试~", mood };
+    .replace(/\[mem:[^\]\r\n]*\]/gi, "")
+    .replace(/\[(?:mood:)?(proud|thinking|shy|worry|idle)\]/gi, (_m, tag) => {
+      const low = String(tag || "").toLowerCase();
+      if (ALLOWED_MOODS.has(low)) explicitMood = low;
+      return "";
+    });
+
+  // Walk through remaining text to capture valid [act:...] charOffsets accurately and strip all [act:...].
+  let cleaned = "";
+  let cursor = 0;
+  const actRe = /\[act:([^\]\r\n]*)\]/gi;
+  let match;
+  while ((match = actRe.exec(withoutMeta)) !== null) {
+    cleaned += withoutMeta.slice(cursor, match.index);
+    const act = String(match[1] || "").trim().toLowerCase();
+    if (ALLOWED_ACTS.has(act) && rawCues.length < 2) {
+      const offset = cleaned.replace(/\s+/g, " ").trimStart().length;
+      if (!rawCues.length || rawCues[rawCues.length - 1].act !== act) {
+        rawCues.push({ charOffset: offset, act });
+      }
+    }
+    cursor = match.index + match[0].length;
+  }
+  cleaned += withoutMeta.slice(cursor);
+  const finalText = cleaned.replace(/\s+/g, " ").trim();
+  const cues = rawCues.map((c) => ({
+    charOffset: Math.max(0, Math.min(finalText.length, c.charOffset)),
+    act: c.act,
+  }));
+  const derivedMood = explicitMood || (cues.length ? ACT_TO_MOOD[cues[cues.length - 1].act] || "idle" : "idle");
+
+  return {
+    text: finalText || "喵？刚才信号飘走啦，再叫我一次试试~",
+    mood: derivedMood,
+    cues,
+    memoryTags,
+  };
+}
+
+function parseScriptedReply(rawText) {
+  return parseCompanionReply(rawText);
+}
+
+function parseMoodReply(rawText) {
+  const { text, mood } = parseCompanionReply(rawText);
+  return { text, mood };
 }
 
 function parseRetryAfterMs(bodyText = "", headers = null) {
@@ -154,6 +220,7 @@ async function callGeminiAIStudio({
   apiKey,
   model = "gemini-4-hydrogen",
   customPersona = "",
+  allowMemoryTag = false,
   userText,
   history = [],
   fetchFn = resolveDefaultFetch(),
@@ -182,7 +249,7 @@ async function callGeminiAIStudio({
 
   const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 25000);
   const payloadStr = JSON.stringify({
-    systemInstruction: { parts: [{ text: buildSystemPrompt(customPersona) }] },
+    systemInstruction: { parts: [{ text: buildSystemPrompt(customPersona, { allowMemoryTag }) }] },
     contents,
     generationConfig,
   });
@@ -215,7 +282,7 @@ async function callGeminiAIStudio({
       const visibleParts = parts.filter((p) => p && !p.thought && typeof p.text === "string");
       const raw = (visibleParts.length ? visibleParts : parts).map((p) => p.text || "").join("").trim();
       if (!raw) throw new Error("AI Studio 未返回有效回复文本");
-      return { ...parseMoodReply(raw), model: modelId };
+      return { ...parseCompanionReply(raw), model: modelId };
     } catch (err) {
       if (err.name === "AbortError") {
         const timeoutErr = new Error("AI Studio 请求超时，已切回静默等待");
@@ -235,6 +302,7 @@ async function callOllama({
   endpoint = "http://127.0.0.1:11434",
   model = "qwen2.5:7b",
   customPersona = "",
+  allowMemoryTag = false,
   userText,
   history = [],
   fetchFn = globalThis.fetch,
@@ -242,7 +310,7 @@ async function callOllama({
 }) {
   const base = (endpoint || "http://127.0.0.1:11434").replace(/\/+$/, "");
   const url = base.endsWith("/api/chat") ? base : `${base}/api/chat`;
-  const messages = [{ role: "system", content: buildSystemPrompt(customPersona) }];
+  const messages = [{ role: "system", content: buildSystemPrompt(customPersona, { allowMemoryTag }) }];
   for (const turn of history.slice(-4)) {
     messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
   }
@@ -265,7 +333,7 @@ async function callOllama({
     const json = await res.json();
     const raw = json?.message?.content || json?.response || "";
     if (!raw.trim()) throw new Error("本地 Ollama 未返回文本");
-    return { ...parseMoodReply(raw), model: model || "qwen2.5:7b" };
+    return { ...parseCompanionReply(raw), model: model || "qwen2.5:7b" };
   } catch (err) {
     if (err.name === "AbortError") throw new Error("本地 Ollama 响应超时");
     if (String(err.message).includes("fetch failed") || err.code === "ECONNREFUSED") {
@@ -286,6 +354,7 @@ async function callOpenAICompatible({
   apiKey,
   model = "gpt-4o-mini",
   customPersona = "",
+  allowMemoryTag = false,
   userText,
   history = [],
   fetchFn = resolveDefaultFetch(),
@@ -294,7 +363,7 @@ async function callOpenAICompatible({
   if (!endpoint) throw new Error("请填写兼容接口地址 (Base URL)");
   const trimmed = endpoint.replace(/\/+$/, "");
   const url = trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`;
-  const messages = [{ role: "system", content: buildSystemPrompt(customPersona) }];
+  const messages = [{ role: "system", content: buildSystemPrompt(customPersona, { allowMemoryTag }) }];
   for (const turn of history.slice(-4)) {
     messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
   }
@@ -328,7 +397,7 @@ async function callOpenAICompatible({
     const json = await res.json();
     const raw = json?.choices?.[0]?.message?.content || "";
     if (!String(raw).trim()) throw new Error("模型未返回文本内容");
-    return { ...parseMoodReply(raw), model };
+    return { ...parseCompanionReply(raw), model };
   } catch (err) {
     if (err.name === "AbortError") throw new Error("模型接口响应超时");
     const netErr = classifyNetworkError(err, "OpenAI 兼容接口");
@@ -352,6 +421,9 @@ module.exports = {
   buildSystemPrompt,
   isGemini4Model,
   parseMoodReply,
+  parseCompanionReply,
+  parseScriptedReply,
+  ALLOWED_ACTS,
   classifyNetworkError,
   generatePetReply,
   callGeminiAIStudio,
