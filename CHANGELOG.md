@@ -1,5 +1,16 @@
 # 更新记录
 
+## 1.7.1 · 「我的自定义」人设备份槽、独立旋转番茄时钟闹钟气泡与连点小剧场防横跳优化 / 2026-11-23
+
+- **「我的自定义」人设独立备份槽（[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)）**：
+  - 新增 `aiCustomPersonaBackup` 持久化备份字段：读取旧设置或手写修改人设、以及点击 4 套内置预设芯片前均自动备份手写人设；设置页人设预设栏新增 **「我的自定义」** 芯片，可随时在内置预设与手写人设之间自由切回不丢失。
+- **独立旋转表盘番茄时钟 / 闹钟气泡（[alarm-dial.js](Antigravity-Cat-Widget/src/renderer/alarm-dial.js)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 猫猫右上角悬浮工具栏新增闹钟图标按钮；点击后气泡独立切换为 **「星语 · 番茄时钟」旋转圆盘表盘**（1–60 分钟刻度与发光进度环，支持鼠标拖动表盘旋钮、滚轮微调、键盘方向键及 `5/15/25/45 分` 快捷档，含 12 点止挡防误跳）。
+  - 可输入提醒事项并一键「开始计时」直连纯本地 0 Token `AlarmManager`（收起气泡仍由主进程准时敲桌提醒，打开表盘时自动实时展示最近一条倒计时与一键取消）。
+- **连点刷好感小剧场气泡统一表现（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 采用互动沉浸模式：平时单点仍直接查 `Gemini Models` 额度；连续点击刷好感或触发闹别扭/哄好/才艺小剧场后，气泡锁定在小剧场互动语境下连贯刷新台词与好感度，不再在「小剧场」与「额度条」之间来回闪烁，收起或点击 `‹ ›` 即可自然回到额度页。
+- **测试与验收**：单元测试扩充至 **84 项**全绿，并通过 Electron 端到端运行时校验 `npm run verify:runtime`。
+
 ## 1.7.0 · AI 人设预设与情绪记忆闭环、离开联动贴边偷看/打盹、`compact` 压缩工作态与小活动实况播报 / 2026-11-23
 
 - **AI 人设与情绪闭环（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[personality.js](Antigravity-Cat-Widget/src/renderer/personality.js)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：

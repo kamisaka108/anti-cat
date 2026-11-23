@@ -12,7 +12,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .widget-tools{position:absolute;right:-6px;top:8px;display:flex;flex-direction:column;gap:6px;opacity:0;transition:opacity 150ms;z-index:4}
 .agy-art[data-dock="right"] .widget-tools{right:auto;left:-6px}
 .agy-art:hover .widget-tools,.widget-tools:focus-within{opacity:1}
-.widget-tools button{width:26px;height:26px;border:1px solid #aaa8d7;border-radius:7px;background:#fff;color:#4f5a93;font-size:13px;cursor:pointer}
+.widget-tools button{width:26px;height:26px;border:1px solid #aaa8d7;border-radius:7px;background:#fff;color:#4f5a93;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.widget-tools button.is-active{background:#ede2ff;border-color:#9b7be0;color:#663da8}
 .agy-motion{cursor:grab;touch-action:none;outline:none;width:var(--agy-width);height:var(--agy-height,202px);margin:0 auto;overflow:visible;transform-origin:50% 100%;translate:0 0;rotate:0deg;transition:translate 280ms cubic-bezier(.22,1,.36,1),rotate 280ms cubic-bezier(.22,1,.36,1)}.agy-motion:active{cursor:grabbing}
 .agy-art[data-reduced-motion="true"] .agy-motion{transition:none}
 .agy-art[data-edge-side="right"][data-edge-mode="tucked"] .agy-motion,
@@ -75,6 +76,39 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .agy-ai__row button{padding:4px 8px;border:1px solid #d0bfee;border-radius:8px;background:#f4ecff;color:#6b46a8;font-size:12px;cursor:pointer;line-height:1.3}
 .agy-ai__row button:hover{background:#e7daff}
 .agy-ai__row button:disabled{opacity:.55;cursor:default}
+.agy-art .agy-bubble[data-mode="alarm"]{padding:15px 18px 13px}
+.agy-art .agy-bubble[data-mode="alarm"] .bubble-nav{display:none}
+.agy-alarm{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.agy-alarm__main{display:flex;align-items:center;gap:12px}
+.agy-dial-wrap{position:relative;width:112px;height:112px;flex:none;user-select:none}
+.agy-dial{width:112px;height:112px;display:block;cursor:grab;touch-action:none;overflow:visible}
+.agy-dial:active{cursor:grabbing}
+.agy-dial:focus-visible{outline:2px solid #a48ae8;border-radius:50%}
+.agy-dial__bg{fill:rgba(255,255,255,.78);stroke:#e2d4f8;stroke-width:1.2}
+.agy-dial__ticks line{stroke:#c7b2ec;stroke-width:1.4;stroke-linecap:round}
+.agy-dial__ticks line.is-major{stroke:#9a77dd;stroke-width:2}
+.agy-dial__track{fill:none;stroke:#e6daf9;stroke-width:7.5}
+.agy-dial__arc{fill:none;stroke:url(#alarm-dial-grad);stroke-width:7.5;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(173,126,255,.45))}
+.agy-dial__knob-outer{fill:#fff;stroke:#8b5ee0;stroke-width:2.4;filter:drop-shadow(0 1px 4px rgba(96,59,163,.3))}
+.agy-dial__knob-core{fill:#b07aff}
+.agy-dial__center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.agy-dial__center strong{font-size:21px;line-height:1.1;font-variant-numeric:tabular-nums;color:#6c3fb6;letter-spacing:.3px}
+.agy-dial__center span{font-size:10px;color:#8c74b0;margin-top:2px}
+.agy-alarm__side{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.agy-alarm__presets{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.agy-alarm__presets button{border:1px solid #d5c3f2;background:#f7f1ff;color:#6640a3;border-radius:8px;padding:3px 0;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.35}
+.agy-alarm__presets button:hover{background:#ebddff}
+.agy-alarm__presets button.is-active{background:#e4d1ff;border-color:#9e7ae0;color:#4f2991}
+.agy-alarm__side input{width:100%;min-width:0;border:1px solid #d3c2ef;background:#ffffffea;border-radius:8px;padding:4px 7px;font:inherit;font-size:11.5px;color:#4a3375}
+.agy-alarm__side input:focus{outline:2px solid #b49aee;outline-offset:1px}
+.agy-alarm__start{border:1px solid #a886e8;background:linear-gradient(110deg,#8074f6,#b379ec);color:#fff;border-radius:9px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;line-height:1.35;box-shadow:0 3px 10px rgba(132,102,226,.28)}
+.agy-alarm__start:hover{filter:brightness(1.05)}
+.agy-alarm__start:active{transform:scale(.98)}
+.agy-alarm__start:disabled{opacity:.6;cursor:default}
+.agy-alarm__active{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;border-radius:9px;background:rgba(255,255,255,.82);border:1px solid #ded0f6;font-size:11px;color:#5c3d91}
+.agy-alarm__active span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:pointer}
+.agy-alarm__active button{flex:none;border:1px solid #d2c1f1;background:#f6efff;color:#6c46a8;border-radius:6px;padding:0 6px;font-size:12px;line-height:1.4;cursor:pointer}
+.agy-alarm__active button:hover{background:#e8dcff}
 
 .agy-ai-toast{position:absolute;bottom:calc(100% + 26px);width:min(368px,calc(100vw - 20px));min-height:148px;max-height:318px;z-index:6;border-radius:20px;padding:13px 15px 11px;border:2px solid #b89af4;background:radial-gradient(circle at 18% 20%,#f8dcff 0,transparent 38%),linear-gradient(145deg,#fffafffa,#efe7fffa 62%,#e4dcfffa);color:#56378c;box-shadow:inset 0 0 16px #fff,0 0 16px #b58cff42,0 8px 22px #3f286e33;display:flex;flex-direction:column;justify-content:space-between;gap:8px;opacity:0;transform:translateY(8px) scale(.95);transition:opacity 180ms ease,transform 220ms cubic-bezier(.18,.8,.25,1.2);pointer-events:none}
 .agy-ai-toast[data-open="true"]{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}

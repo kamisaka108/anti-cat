@@ -13,7 +13,9 @@
   }
 
   const personaPresets = Array.isArray(data.personaPresets) ? data.personaPresets : [];
+  const builtinPrompts = new Set(personaPresets.map((p) => String(p.prompt || "").trim()));
   const personaPresetButtons = [];
+  let customPresetBtn = null;
   const presetBox = $("persona-presets");
   if (presetBox && personaPresets.length) {
     for (const preset of personaPresets) {
@@ -25,15 +27,37 @@
       btn.onclick = () => {
         const nextPrompt = preset.prompt || "";
         const el = $("aiPersonaPrompt");
+        const curText = String((el ? el.value : data.settings.aiPersonaPrompt) || "").trim();
+        const patch = { aiPersonaPrompt: nextPrompt };
+        if (curText && !builtinPrompts.has(curText)) {
+          patch.aiCustomPersonaBackup = curText;
+        }
         if (el) el.value = nextPrompt;
         save(
-          { aiPersonaPrompt: nextPrompt },
+          patch,
           nextPrompt ? `已应用「${preset.label}」预设` : "已恢复默认星语傲娇人设"
         );
       };
       presetBox.append(btn);
       personaPresetButtons.push({ btn, prompt: preset.prompt || "" });
     }
+    customPresetBtn = document.createElement("button");
+    customPresetBtn.type = "button";
+    customPresetBtn.className = "persona-chip persona-chip--custom";
+    customPresetBtn.textContent = "我的自定义";
+    customPresetBtn.dataset.presetId = "custom";
+    customPresetBtn.onclick = () => {
+      const backup = String(data.settings.aiCustomPersonaBackup || "").trim();
+      const el = $("aiPersonaPrompt");
+      if (!backup) {
+        if (el) el.focus();
+        $("saved").textContent = "在下方写入你的人设，就会自动存入「我的自定义」槽位";
+        return;
+      }
+      if (el) el.value = backup;
+      save({ aiPersonaPrompt: backup }, "已切回「我的自定义」人设");
+    };
+    presetBox.append(customPresetBtn);
   }
 
   const keys = [
@@ -78,7 +102,10 @@
     "manualWeeklyPercent",
     "manualArgonPercent",
   ];
-  const original = Object.fromEntries(keys.map((key) => [key, data.settings[key]]));
+  const original = {
+    ...Object.fromEntries(keys.map((key) => [key, data.settings[key]])),
+    aiCustomPersonaBackup: data.settings.aiCustomPersonaBackup ?? "",
+  };
   let pending = Promise.resolve();
 
   function save(partial, message = "已保存") {
@@ -122,10 +149,20 @@
       }
     }
     const curPersona = String(data.settings.aiPersonaPrompt || "").trim();
+    const curBackup = String(data.settings.aiCustomPersonaBackup || "").trim();
     for (const item of personaPresetButtons) {
       const matched = curPersona === item.prompt.trim();
       item.btn.classList.toggle("is-active", matched);
       item.btn.setAttribute("aria-pressed", String(matched));
+    }
+    if (customPresetBtn) {
+      const isCustomActive = Boolean(curPersona) && !builtinPrompts.has(curPersona);
+      customPresetBtn.classList.toggle("is-active", isCustomActive);
+      customPresetBtn.classList.toggle("is-empty", !curBackup);
+      customPresetBtn.setAttribute("aria-pressed", String(isCustomActive));
+      customPresetBtn.title = curBackup
+        ? "一键切回你手写的自定义人设"
+        : "手写人设后会自动保存在此槽位";
     }
 
     const aiStats = data.aiState?.stats || { callsUsed: 0, dailyMax: data.settings.aiDailyMaxCalls || 40 };
@@ -171,6 +208,15 @@
               ? null
               : Number(el.value)
             : el.value;
+      if (key === "aiPersonaPrompt") {
+        const trimmed = String(v || "").trim();
+        const patch = { aiPersonaPrompt: v };
+        if (trimmed && !builtinPrompts.has(trimmed)) {
+          patch.aiCustomPersonaBackup = trimmed;
+        }
+        save(patch);
+        return;
+      }
       save({ [key]: key === "volume" ? v / 100 : v });
     });
   }

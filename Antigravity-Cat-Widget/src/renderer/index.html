@@ -14,9 +14,50 @@
     <button id="ai-send" type="button" aria-label="发送问题">问</button>
   </div>
 </div>
+<div id="alarm-panel" class="agy-alarm" hidden>
+  <div class="agy-alarm__main">
+    <div class="agy-dial-wrap">
+      <svg id="alarm-dial-svg" class="agy-dial" viewBox="0 0 120 120" role="slider" tabindex="0" aria-label="番茄时钟旋转表盘" aria-valuemin="1" aria-valuemax="60" aria-valuenow="25">
+        <defs>
+          <linearGradient id="alarm-dial-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#7778ff"/>
+            <stop offset="55%" stop-color="#b47dff"/>
+            <stop offset="100%" stop-color="#f1a5e6"/>
+          </linearGradient>
+        </defs>
+        <circle class="agy-dial__bg" cx="60" cy="60" r="52"/>
+        <g id="alarm-dial-ticks" class="agy-dial__ticks"></g>
+        <circle class="agy-dial__track" cx="60" cy="60" r="44"/>
+        <circle id="alarm-dial-arc" class="agy-dial__arc" cx="60" cy="60" r="44" transform="rotate(-90 60 60)"/>
+        <g id="alarm-dial-knob" class="agy-dial__knob" transform="translate(82 98)">
+          <circle r="7.5" class="agy-dial__knob-outer"/>
+          <circle r="2.8" class="agy-dial__knob-core"/>
+        </g>
+      </svg>
+      <div class="agy-dial__center">
+        <strong id="alarm-dial-time">25:00</strong>
+        <span id="alarm-dial-sub">拖动转盘</span>
+      </div>
+    </div>
+    <div class="agy-alarm__side">
+      <div class="agy-alarm__presets">
+        <button type="button" data-dial-min="5">5分</button>
+        <button type="button" data-dial-min="15">15分</button>
+        <button type="button" data-dial-min="25">25分</button>
+        <button type="button" data-dial-min="45">45分</button>
+      </div>
+      <input id="alarm-dial-label" type="text" maxlength="24" placeholder="提醒事项，如：专注/喝水" aria-label="番茄闹钟提醒事项">
+      <button id="alarm-dial-start" class="agy-alarm__start" type="button">开始计时</button>
+    </div>
+  </div>
+  <div id="alarm-dial-active" class="agy-alarm__active" hidden>
+    <span id="alarm-dial-active-text"></span>
+    <button id="alarm-dial-cancel" type="button" title="取消该提醒" aria-label="取消当前提醒">×</button>
+  </div>
+</div>
 <div id="value" class="agy-bubble__value" hidden></div><div id="detail" hidden></div><div class="agy-bubble__meta" id="meta">本机只读 · 不估算账户余额</div>
 <nav class="bubble-nav"><button id="prev" aria-label="上一页">‹</button><span id="page">1 / 4</span><button id="next" aria-label="下一页">›</button></nav></section>
-<div class="widget-tools interactive"><button id="toggle" aria-label="显示气泡">•••</button><button id="act" title="随机动作" aria-label="随机表演动作">✦</button><button id="settings" aria-label="打开设置">☰</button></div>
+<div class="widget-tools interactive"><button id="toggle" aria-label="显示气泡">•••</button><button id="alarm-btn" title="番茄时钟 / 本地闹钟" aria-label="打开番茄闹钟表盘"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 5.5v3.2l2.1 1.4M6 1.8h4M12.3 3.2l1.2 1.1M3.7 3.2L2.5 4.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button id="act" title="随机动作" aria-label="随机表演动作">✦</button><button id="settings" aria-label="打开设置">☰</button></div>
 <section class="agy-ai-toast interactive" id="ai-toast" role="status" aria-live="polite" hidden data-point="right">
   <div class="agy-ai-toast__head"><span id="ai-toast-title">✦ 星语回复</span><div class="agy-ai-toast__head-right"><span class="agy-ai-toast__badge" id="ai-toast-mood" hidden></span><button id="ai-toast-close" type="button" aria-label="关闭回复提示">×</button></div></div>
   <div class="agy-ai-toast__body" id="ai-toast-body"></div>
@@ -30,4 +71,4 @@
 </section>
 <div class="agy-motion interactive" id="motion" tabindex="0" role="button" aria-label="猫娘，点击互动或拖动移动"><div class="agy-drag-fx" id="drag-fx" aria-hidden="true"><svg class="agy-drag-fx__anger" viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13c5 0 8-3 8-8M27 13c-5 0-8-3-8-8M5 19c5 0 8 3 8 8M27 19c-5 0-8 3-8 8"/></g><g fill="none" stroke="#ff4a76" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13c5 0 8-3 8-8M27 13c-5 0-8-3-8-8M5 19c5 0 8 3 8 8M27 19c-5 0-8 3-8 8"/></g></svg><svg class="agy-drag-fx__sweat" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 2C12 2 4 12.6 4 18.8C4 23.3 7.6 27 12 27C16.4 27 20 23.3 20 18.8C20 12.6 12 2 12 2Z" fill="#6fd1ff" stroke="#fff" stroke-width="2.4"/><path d="M9.5 16.5C8.5 18.2 8.7 20.5 10.2 21.8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></svg><span class="agy-drag-fx__tag" id="drag-fx-tag">放开本喵！</span></div><div class="agy-edge-zzz" id="edge-zzz" aria-hidden="true"><span>Z</span><span>z</span><span>z</span></div><span class="agy-edge-tag" id="edge-peek-tag" aria-hidden="true">（贴在边边偷偷看你回来没有）</span><div class="agy-face">
 <canvas id="sprite-canvas" class="agy-canvas" width="640" height="360" aria-label="Gemini 猫娘动画"></canvas>
-</div></div></div></main><script src="personality.js"></script><script src="idle-policy.js"></script><script src="work-activity.js"></script><script src="quota-freshness.js"></script><script src="sprite-player.js"></script><script src="renderer.cjs"></script></body></html>
+</div></div></div></main><script src="personality.js"></script><script src="idle-policy.js"></script><script src="work-activity.js"></script><script src="quota-freshness.js"></script><script src="alarm-dial.js"></script><script src="sprite-player.js"></script><script src="renderer.cjs"></script></body></html>

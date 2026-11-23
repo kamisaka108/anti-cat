@@ -23,3 +23,6 @@
 .persona-chip{border:1px solid #d9cdeb;background:#faf7ff;color:#624d86;border-radius:999px;padding:4px 11px;font-size:11.5px;line-height:1.35;cursor:pointer;transition:background .15s ease,border-color .15s ease}
 .persona-chip:hover{background:#efe7fd;border-color:#bea7e8}
 .persona-chip.is-active{background:#ebe0fc;border-color:#9e81d7;color:#4a2f7d;font-weight:600}
+.persona-chip--custom{border-style:dashed}
+.persona-chip--custom.is-active{border-style:solid}
+.persona-chip--custom.is-empty{opacity:.65}

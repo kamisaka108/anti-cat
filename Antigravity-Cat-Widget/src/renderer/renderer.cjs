@@ -6,6 +6,7 @@
   const IdlePolicy = window.StarIdlePolicy;
   const WorkActivity = window.StarWorkActivity;
   const QuotaFreshness = window.StarQuotaFreshness;
+  const AlarmDial = window.StarAlarmDial;
 
   const player = new window.StarSpritePlayer(canvas, {
     maxCachedSheets: 3,
@@ -67,6 +68,14 @@
 
   let clickStreak = 0;
   let clickStreakTimer = null;
+  let inTheaterSession = false;
+  let alarmDialOpen = false;
+  let dialMinutes = 25;
+  let dialDragging = false;
+  let dialWatchingActive = true;
+  let dialTickTimer = null;
+  let dialStatusMsg = "";
+  let dialStatusTimer = null;
   let aiAsking = false;
   let localPageSaves = 0;
   let aiToastTimer = null;
@@ -114,10 +123,16 @@
     clearTimeout(autoHide);
     if (!closed) {
       if (selected === "ai" && document.activeElement === $("ai-input")) return;
+      if (alarmDialOpen && (dialDragging || document.activeElement === $("alarm-dial-label"))) return;
+      const delay = alarmDialOpen ? 25000 : selected === "ai" ? 14000 : 6500;
       autoHide = setTimeout(() => {
         closed = true;
+        alarmDialOpen = false;
+        inTheaterSession = false;
+        temporary = null;
+        syncDialTimer();
         render();
-      }, selected === "ai" ? 14000 : 6500);
+      }, delay);
     }
   }
 
@@ -362,6 +377,8 @@
 
   function presentTheaterOutcome(outcome, { playAction = true } = {}) {
     if (!outcome || !personality || snapshot?.settings?.easterEggs === false) return;
+    alarmDialOpen = false;
+    syncDialTimer();
     if (outcome.actionPool && playAction) {
       triggerOneShot(pickPoolAction(outcome.actionPool), {
         priority: "manual",
@@ -379,6 +396,7 @@
       }, 3600);
     }
     if (!outcome.linePool) return;
+    inTheaterSession = true;
     const line = personality.say(outcome.linePool);
     if (selected === "talk") {
       temporary = null;
@@ -395,9 +413,41 @@
         soothed: "✦ 星语 · 被哄好啦",
         talent: "✦ 星语 · 小剧场",
       };
-      message(titles[outcome.kind] || "✦ 星语 · 小情绪", line, "", 4200, `好感度 ${outcome.affection}`, { phrase: true });
+      message(
+        titles[outcome.kind] || "✦ 星语 · 小情绪",
+        line,
+        "",
+        0,
+        `好感度 ${outcome.affection} · 点 ‹ › 看额度`,
+        { phrase: true }
+      );
       armBubble();
     }
+  }
+
+  function showTheaterPokeLine(region, outcome) {
+    if (!personality || !snapshot?.settings?.bubbleOn) return;
+    alarmDialOpen = false;
+    syncDialTimer();
+    inTheaterSession = true;
+    const pool =
+      region === "head"
+        ? Math.random() < 0.65
+          ? "petting"
+          : "idle"
+        : Math.random() < 0.55
+          ? "pressed"
+          : "idle";
+    const affection = outcome?.affection ?? interactionMood?.affection ?? 50;
+    message(
+      "✦ 星语 · 互动小剧场",
+      personality.say(pool),
+      "",
+      0,
+      `好感度 ${affection} · 点 ‹ › 看额度`,
+      { phrase: true }
+    );
+    armBubble();
   }
 
   function maybePlayWakeTransition(fromUserClick = false) {
@@ -680,6 +730,122 @@
     lastEdgeMode = mode;
   }
 
+  const DIAL_RADIUS = 44;
+  const DIAL_CIRC = 2 * Math.PI * DIAL_RADIUS;
+
+  function initDialTicks() {
+    const ticksGroup = $("alarm-dial-ticks");
+    if (!ticksGroup || ticksGroup.childElementCount > 0) return;
+    const ns = "http://www.w3.org/2000/svg";
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const major = i % 3 === 0;
+      const rOuter = 50.2;
+      const rInner = major ? 45.6 : 47.4;
+      const line = document.createElementNS(ns, "line");
+      line.setAttribute("x1", (60 + rInner * Math.sin(angle)).toFixed(1));
+      line.setAttribute("y1", (60 - rInner * Math.cos(angle)).toFixed(1));
+      line.setAttribute("x2", (60 + rOuter * Math.sin(angle)).toFixed(1));
+      line.setAttribute("y2", (60 - rOuter * Math.cos(angle)).toFixed(1));
+      if (major) line.setAttribute("class", "is-major");
+      ticksGroup.append(line);
+    }
+  }
+
+  function getSoonestAlarm() {
+    const list = Array.isArray(snapshot?.alarms) ? snapshot.alarms : [];
+    if (!list.length) return null;
+    return [...list].sort((a, b) => (a.fireAt || 0) - (b.fireAt || 0))[0];
+  }
+
+  function syncDialTimer() {
+    const needsTick = Boolean(alarmDialOpen && !closed && getSoonestAlarm());
+    if (needsTick && !dialTickTimer) {
+      dialTickTimer = setInterval(() => {
+        if (!alarmDialOpen || closed) {
+          clearInterval(dialTickTimer);
+          dialTickTimer = null;
+          return;
+        }
+        renderAlarmDial();
+      }, 1000);
+    } else if (!needsTick && dialTickTimer) {
+      clearInterval(dialTickTimer);
+      dialTickTimer = null;
+    }
+  }
+
+  function setDialStatus(text, durationMs = 3600) {
+    dialStatusMsg = text || "";
+    clearTimeout(dialStatusTimer);
+    dialStatusTimer = null;
+    if (dialStatusMsg && durationMs > 0) {
+      dialStatusTimer = setTimeout(() => {
+        dialStatusMsg = "";
+        dialStatusTimer = null;
+        if (alarmDialOpen && !closed) renderAlarmDial();
+      }, durationMs);
+    }
+  }
+
+  function renderAlarmDial() {
+    initDialTicks();
+    const soonest = getSoonestAlarm();
+    const showActive = Boolean(dialWatchingActive && soonest && !dialDragging);
+    let fraction = dialMinutes / 60;
+    let timeText = `${String(dialMinutes).padStart(2, "0")}:00`;
+    let subText = "拖动转盘";
+
+    if (showActive) {
+      const remMs = Math.max(0, (soonest.fireAt || 0) - Date.now());
+      fraction = Math.max(0.015, Math.min(1, remMs / (60 * 60000)));
+      timeText = AlarmDial ? AlarmDial.formatDialClock(remMs) : `${Math.ceil(remMs / 60000)}分`;
+      subText = (soonest.label || "倒计时中").slice(0, 8);
+    }
+
+    const arc = $("alarm-dial-arc");
+    const knob = $("alarm-dial-knob");
+    const svg = $("alarm-dial-svg");
+    if (arc) {
+      arc.style.strokeDasharray = `${DIAL_CIRC.toFixed(2)}`;
+      arc.style.strokeDashoffset = `${(DIAL_CIRC * (1 - fraction)).toFixed(2)}`;
+    }
+    if (knob) {
+      const theta = AlarmDial ? AlarmDial.dialAngleRad(fraction) : fraction * Math.PI * 2;
+      const kx = 60 + DIAL_RADIUS * Math.sin(theta);
+      const ky = 60 - DIAL_RADIUS * Math.cos(theta);
+      knob.setAttribute("transform", `translate(${kx.toFixed(1)} ${ky.toFixed(1)})`);
+    }
+    if (svg) svg.setAttribute("aria-valuenow", String(dialMinutes));
+    if ($("alarm-dial-time")) $("alarm-dial-time").textContent = timeText;
+    if ($("alarm-dial-sub")) $("alarm-dial-sub").textContent = subText;
+
+    for (const btn of document.querySelectorAll("[data-dial-min]")) {
+      const m = Number(btn.getAttribute("data-dial-min"));
+      btn.classList.toggle("is-active", !showActive && m === dialMinutes);
+    }
+
+    const activeBar = $("alarm-dial-active");
+    const activeText = $("alarm-dial-active-text");
+    if (activeBar && activeText) {
+      if (soonest) {
+        const remMs = Math.max(0, (soonest.fireAt || 0) - Date.now());
+        const remStr = AlarmDial ? AlarmDial.formatDialClock(remMs) : "";
+        const totalCount = snapshot?.alarms?.length || 1;
+        const more = totalCount > 1 ? ` · 共${totalCount}个` : "";
+        activeText.textContent = `⏱ ${soonest.timeLabel} ${soonest.label} (${remStr})${more}`;
+        activeBar.hidden = false;
+      } else {
+        activeBar.hidden = true;
+      }
+    }
+
+    if (alarmDialOpen) {
+      $("meta").textContent = dialStatusMsg || "转盘拖动 / 滚轮调时 · 纯本地 0 Token";
+    }
+    syncDialTimer();
+  }
+
   function render() {
     if (!snapshot) return;
     const s = snapshot.settings;
@@ -704,10 +870,20 @@
 
     bubbleVisibility(!closed && s.bubbleOn);
     syncEdgeVisual();
-    for (const id of ["quota", "ai-panel", "value", "detail"]) $(id).hidden = true;
+    const bubbleEl = $("bubble");
+    if (bubbleEl) bubbleEl.dataset.mode = alarmDialOpen ? "alarm" : "";
+    if ($("alarm-btn")) $("alarm-btn").classList.toggle("is-active", Boolean(alarmDialOpen && !closed));
+    for (const id of ["quota", "ai-panel", "alarm-panel", "value", "detail"]) $(id).hidden = true;
     $("title").textContent = "Gemini Models";
     $("meta").textContent = "";
     $("page").textContent = pages.indexOf(selected) + 1 + " / " + pages.length;
+
+    if (alarmDialOpen) {
+      $("title").textContent = "星语 · 番茄时钟";
+      $("alarm-panel").hidden = false;
+      renderAlarmDial();
+      return;
+    }
 
     if (temporary) {
       $("title").textContent = temporary.title;
@@ -1582,6 +1758,12 @@
     if (e.key === "Escape" && !$("ai-toast").hidden) {
       e.preventDefault();
       hideAiToast();
+    } else if (e.key === "Escape" && alarmDialOpen && !closed) {
+      e.preventDefault();
+      alarmDialOpen = false;
+      closed = true;
+      syncDialTimer();
+      render();
     }
   });
   $("ai-toast-open").onclick = () => {
@@ -1612,6 +1794,9 @@
 
   function select(delta) {
     markUserInteraction();
+    alarmDialOpen = false;
+    inTheaterSession = false;
+    syncDialTimer();
     armBubble();
     clearTimeout(timeout);
     temporary = null;
@@ -1630,16 +1815,176 @@
   $("close").onclick = () => {
     clearTimeout(autoHide);
     closed = true;
+    alarmDialOpen = false;
+    inTheaterSession = false;
+    temporary = null;
+    syncDialTimer();
     render();
   };
   $("toggle").onclick = () => {
     markUserInteraction();
     if (!$("ai-toast").hidden) hideAiToast();
-    closed = !closed;
+    if (alarmDialOpen) {
+      alarmDialOpen = false;
+      syncDialTimer();
+      closed = false;
+    } else {
+      closed = !closed;
+    }
+    inTheaterSession = false;
+    temporary = null;
     if (!snapshot.settings.bubbleOn) api.save({ bubbleOn: true });
     armBubble();
     render();
   };
+  $("alarm-btn").onclick = () => {
+    markUserInteraction();
+    if (!$("ai-toast").hidden) hideAiToast();
+    clearTimeout(timeout);
+    temporary = null;
+    inTheaterSession = false;
+    if (alarmDialOpen && !closed) {
+      alarmDialOpen = false;
+      closed = true;
+      syncDialTimer();
+      render();
+      return;
+    }
+    alarmDialOpen = true;
+    dialWatchingActive = Boolean(getSoonestAlarm());
+    closed = false;
+    if (!snapshot?.settings?.bubbleOn) api.save({ bubbleOn: true });
+    play("press");
+    armBubble();
+    render();
+  };
+
+  function updateDialFromPointerEvent(e) {
+    const svg = $("alarm-dial-svg");
+    if (!svg || !AlarmDial) return;
+    const rect = svg.getBoundingClientRect();
+    const dx = e.clientX - (rect.left + rect.width / 2);
+    const dy = e.clientY - (rect.top + rect.height / 2);
+    dialMinutes = AlarmDial.dialPointToMinutes(dx, dy, dialMinutes);
+    dialWatchingActive = false;
+    renderAlarmDial();
+  }
+
+  async function startDialAlarm() {
+    const btn = $("alarm-dial-start");
+    const labelInput = $("alarm-dial-label");
+    const customLabel = labelInput ? labelInput.value.trim() : "";
+    const mins = AlarmDial ? AlarmDial.clampMinutes(dialMinutes) : Math.max(1, Math.min(60, dialMinutes));
+    const label = customLabel || (mins === 25 ? "番茄专注完成" : `${mins} 分钟提醒`);
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.alarmAdd?.({ delayMinutes: mins, label });
+      if (res?.ok && res.alarm) {
+        if (labelInput) labelInput.value = "";
+        if (Array.isArray(res.alarms) && snapshot) snapshot.alarms = res.alarms;
+        dialWatchingActive = true;
+        setDialStatus(`已定好 ${res.alarm.timeLabel} 提醒，收起也会准时叫你~`, 4500);
+        play("release");
+        triggerOneShot(pickActTagAction("cheer") || "轻快记录", { priority: "ai", withAudio: false });
+        renderAlarmDial();
+        armBubble();
+      } else {
+        setDialStatus(res?.error || "闹钟设置未成功", 3200);
+        renderAlarmDial();
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const dialSvg = $("alarm-dial-svg");
+  if (dialSvg) {
+    dialSvg.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      markUserInteraction();
+      clearTimeout(autoHide);
+      dialDragging = true;
+      dialSvg.setPointerCapture(e.pointerId);
+      updateDialFromPointerEvent(e);
+    });
+    dialSvg.addEventListener("pointermove", (e) => {
+      if (!dialDragging) return;
+      updateDialFromPointerEvent(e);
+    });
+    const endDialDrag = () => {
+      if (!dialDragging) return;
+      dialDragging = false;
+      armBubble();
+    };
+    dialSvg.addEventListener("pointerup", endDialDrag);
+    dialSvg.addEventListener("pointercancel", endDialDrag);
+    dialSvg.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      markUserInteraction();
+      const step = e.shiftKey ? 5 : 1;
+      const delta = e.deltaY < 0 ? step : -step;
+      dialMinutes = AlarmDial ? AlarmDial.clampMinutes(dialMinutes + delta) : Math.max(1, Math.min(60, dialMinutes + delta));
+      dialWatchingActive = false;
+      renderAlarmDial();
+      armBubble();
+    }, { passive: false });
+    dialSvg.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+        e.preventDefault();
+        dialMinutes = AlarmDial ? AlarmDial.clampMinutes(dialMinutes + 1) : Math.min(60, dialMinutes + 1);
+        dialWatchingActive = false;
+        renderAlarmDial();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        dialMinutes = AlarmDial ? AlarmDial.clampMinutes(dialMinutes - 1) : Math.max(1, dialMinutes - 1);
+        dialWatchingActive = false;
+        renderAlarmDial();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        startDialAlarm();
+      }
+    });
+  }
+  for (const btn of document.querySelectorAll("[data-dial-min]")) {
+    btn.addEventListener("click", () => {
+      markUserInteraction();
+      dialMinutes = Number(btn.getAttribute("data-dial-min")) || 25;
+      dialWatchingActive = false;
+      renderAlarmDial();
+      armBubble();
+    });
+  }
+  if ($("alarm-dial-label")) {
+    $("alarm-dial-label").addEventListener("pointerdown", () => api.focusWindow?.());
+    $("alarm-dial-label").addEventListener("focus", () => clearTimeout(autoHide));
+    $("alarm-dial-label").addEventListener("blur", armBubble);
+    $("alarm-dial-label").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        startDialAlarm();
+      }
+    });
+  }
+  if ($("alarm-dial-start")) {
+    $("alarm-dial-start").onclick = startDialAlarm;
+  }
+  if ($("alarm-dial-active-text")) {
+    $("alarm-dial-active-text").onclick = () => {
+      dialWatchingActive = true;
+      renderAlarmDial();
+    };
+  }
+  if ($("alarm-dial-cancel")) {
+    $("alarm-dial-cancel").onclick = async () => {
+      const soonest = getSoonestAlarm();
+      if (!soonest) return;
+      const res = await api.alarmRemove?.(soonest.id);
+      if (Array.isArray(res?.alarms) && snapshot) snapshot.alarms = res.alarms;
+      setDialStatus("已取消该本地闹钟", 2800);
+      renderAlarmDial();
+    };
+  }
   $("act").onclick = () => {
     markUserInteraction();
     api.command("random-action");
@@ -1708,6 +2053,8 @@
 
   function activate() {
     if (!$("ai-toast").hidden) hideAiToast();
+    alarmDialOpen = false;
+    syncDialTimer();
     if (selected === "ai") {
       closed = false;
       armBubble();
@@ -1729,6 +2076,9 @@
 
   function showQuota() {
     clearTimeout(timeout);
+    alarmDialOpen = false;
+    inTheaterSession = false;
+    syncDialTimer();
     temporary = null;
     closed = false;
     armBubble();
@@ -1805,8 +2155,13 @@
       const petOutcome = snapshot?.settings?.easterEggs !== false && interactionMood ? interactionMood.recordPet() : null;
       if (petOutcome?.kind === "soothed") {
         presentTheaterOutcome(petOutcome, { playAction: true });
-      } else if (!activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
-        triggerOneShot(pickPoolAction("petting"), { priority: "petting", withAudio: true });
+      } else {
+        if (!closed && inTheaterSession && selected !== "talk" && petOutcome) {
+          showTheaterPokeLine("head", petOutcome);
+        }
+        if (!activeOneShot && ["idle", "offline"].includes(snapshot?.persistentState)) {
+          triggerOneShot(pickPoolAction("petting"), { priority: "petting", withAudio: true });
+        }
       }
     }
   });
@@ -1852,12 +2207,23 @@
         presentTheaterOutcome(outcome, { playAction: true });
         return;
       }
-      activate();
-      const egg = reaction(false, true);
-      if (outcome?.kind === "talent" && !egg) {
+      if (outcome?.kind === "talent") {
         presentTheaterOutcome(outcome, { playAction: true });
         return;
       }
+      const stayTheater = Boolean(
+        snapshot?.settings?.easterEggs !== false &&
+          snapshot?.settings?.bubbleOn &&
+          selected !== "talk" &&
+          selected !== "ai" &&
+          (inTheaterSession || streak >= 2)
+      );
+      if (stayTheater) {
+        showTheaterPokeLine(region, outcome);
+      } else {
+        activate();
+      }
+      const egg = reaction(false, true);
       if (!egg && streak === 3) {
         triggerOneShot(pickPoolAction("petting"), { priority: "click", withAudio: true });
         return;
@@ -2192,6 +2558,8 @@
     clearTimeout(clickStreakTimer);
     clearTimeout(dragPreloadTimer);
     clearTimeout(pressReleaseTimer);
+    clearInterval(dialTickTimer);
+    clearTimeout(dialStatusTimer);
     clearIdleTimers();
     clearWorkTimers();
     clearInterval(ambient);

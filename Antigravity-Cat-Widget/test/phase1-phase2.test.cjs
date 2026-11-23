@@ -1695,3 +1695,38 @@ test("v1.7 P4: idle activity broadcast classification, default local-only mode, 
   assert.equal(rReserve.ok, false);
   assert.equal(rReserve.reason, "budget-reserve");
 });
+
+test("v1.7.1: custom persona backup slot auto-preserves hand-written prompt and StarAlarmDial rotary math stays wrap-safe", () => {
+  const { PERSONA_PRESETS } = require("../src/adapters/ai-provider.cjs");
+  const AlarmDial = require("../src/renderer/alarm-dial.js");
+
+  // Existing hand-written persona in settings.json auto-populates aiCustomPersonaBackup on load.
+  const cfgPath = path.join(tmpDir(), "persona-backup.json");
+  const customText = "#一、角色\n你是一只猫娘，被称呼为小笨猫，带着好奇心闯进人类世界。";
+  fs.writeFileSync(cfgPath, JSON.stringify({ aiPersonaPrompt: customText }), "utf8");
+
+  const sm = new SettingsManager(cfgPath);
+  assert.equal(sm.get("aiPersonaPrompt"), customText);
+  assert.equal(sm.get("aiCustomPersonaBackup"), customText);
+
+  // Switching to a built-in preset keeps aiCustomPersonaBackup untouched so user can switch back anytime.
+  sm.update({ aiPersonaPrompt: PERSONA_PRESETS[1].prompt });
+  assert.equal(sm.get("aiPersonaPrompt"), PERSONA_PRESETS[1].prompt);
+  assert.equal(sm.get("aiCustomPersonaBackup"), customText);
+
+  // Restoring from backup recovers the exact hand-written prompt.
+  sm.update({ aiPersonaPrompt: sm.get("aiCustomPersonaBackup") });
+  assert.equal(sm.get("aiPersonaPrompt"), customText);
+
+  // Rotary Pomodoro dial math: 3/6/9 o'clock = 15/30/45 min, 12 o'clock stop prevents wrap jump.
+  assert.equal(AlarmDial.dialPointToMinutes(40, 0, 25), 15);
+  assert.equal(AlarmDial.dialPointToMinutes(0, 40, 25), 30);
+  assert.equal(AlarmDial.dialPointToMinutes(-40, 0, 25), 45);
+  assert.equal(AlarmDial.dialPointToMinutes(5, -40, 58), 60); // wrap protection from 58 clockwise past 12
+  assert.equal(AlarmDial.dialPointToMinutes(-5, -40, 3), 1);  // wrap protection from 3 counter-clockwise past 12
+  assert.equal(AlarmDial.clampMinutes(0), 1);
+  assert.equal(AlarmDial.clampMinutes(99), 60);
+  assert.equal(AlarmDial.formatDialClock(25 * 60000), "25:00");
+  assert.equal(AlarmDial.formatDialClock(65 * 1000), "01:05");
+  assert.equal(AlarmDial.formatDialClock(3661 * 1000), "1:01:01");
+});

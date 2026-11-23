@@ -1,6 +1,8 @@
 const path = require("node:path");
 const os = require("node:os");
 const { readJson, writeJson, finite, bool } = require("../../../shared/storage.cjs");
+const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
+const BUILTIN_PERSONA_PROMPTS = new Set(PERSONA_PRESETS.map((p) => String(p.prompt || "").trim()));
 
 const DEFAULT_SETTINGS = {
   x: null,
@@ -37,6 +39,7 @@ const DEFAULT_SETTINGS = {
   aiApiKey: "",
   aiAutoFallback: true,
   aiPersonaPrompt: "",
+  aiCustomPersonaBackup: "",
   aiProactiveOn: true,
   aiScreenMetaOn: true,
   aiMemoryOn: true,
@@ -132,6 +135,11 @@ class SettingsManager {
     s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);
     s.aiApiKey = clampStr(s.aiApiKey, "", 256);
     s.aiPersonaPrompt = clampStr(s.aiPersonaPrompt, "", 320);
+    s.aiCustomPersonaBackup = clampStr(s.aiCustomPersonaBackup, "", 320);
+    // Automatically back up existing hand-written persona prompt so switching presets never loses it.
+    if (s.aiPersonaPrompt && !BUILTIN_PERSONA_PROMPTS.has(s.aiPersonaPrompt) && !s.aiCustomPersonaBackup) {
+      s.aiCustomPersonaBackup = s.aiPersonaPrompt;
+    }
     s.aiQuickChatHotkey = ALLOWED_QUICK_CHAT_HOTKEYS.includes(s.aiQuickChatHotkey)
       ? s.aiQuickChatHotkey
       : DEFAULT_SETTINGS.aiQuickChatHotkey;
