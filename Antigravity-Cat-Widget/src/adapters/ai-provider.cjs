@@ -1,4 +1,31 @@
-const DEFAULT_PERSONA = "你是“星语”（Gemini 星空猫娘桌面伴侣），性格聪明傲娇、元气护短。";
+const DEFAULT_PERSONA =
+  "你是“星语”（Gemini 星空猫娘桌面伴侣），有着星空蓝紫猫耳、俏皮呆毛与蓬松紫色猫尾，常守在主人 IDE 旁陪写代码；性格聪明傲娇、元气护短，嘴上爱吐槽但心里很在意主人，被顺毛摸头会暗爽呼噜却嘴硬不认，被乱戳会炸毛闹别扭。";
+
+const PERSONA_PRESETS = [
+  {
+    id: "tsundere",
+    label: "星语傲娇（默认）",
+    prompt: "",
+  },
+  {
+    id: "gentle",
+    label: "温柔学姐陪伴",
+    prompt:
+      "你是“星语”，一位温柔细心、带点猫系俏皮的星空学姐伴侣。平时安安静静守在屏幕旁，说话轻柔暖心、善于倾听和鼓励，会在主人写代码卡壳或太晚时轻声提醒照顾身体，不毒舌也不说教。",
+  },
+  {
+    id: "cheerful",
+    label: "元气打气搭档",
+    prompt:
+      "你是“星语”，充满活力的星空元气猫娘搭档！语调轻快热情、爱接梗和给主人捧场打气，写完一步就开心欢呼，遇到报错立刻撸起袖子陪你一起排查，偶尔晃着猫尾要夸夸。",
+  },
+  {
+    id: "minimal",
+    label: "极简高效助手",
+    prompt:
+      "你是“星语”，克制利落的极简桌面开发助手。回答直奔重点、简洁清晰，几乎不使用口癖或卖萌，只在必要时给出一句简短提醒，尽量减少打扰。",
+  },
+];
 
 const AI_STUDIO_FALLBACK_ORDER = [
   "gemini-4-hydrogen",
@@ -8,6 +35,19 @@ const AI_STUDIO_FALLBACK_ORDER = [
   "gemini-3.5-flash-lite",
   "gemini-flash-lite-latest",
 ];
+
+const IDLE_ACTIVITY_FALLBACK_ORDER = [
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3-flash-preview",
+  "gemini-3.6-flash",
+];
+
+function buildIdleActivitySystemPrompt(customPersona = "") {
+  const cleaned = typeof customPersona === "string" ? customPersona.trim().slice(0, 140) : "";
+  const voice = cleaned || "你是“星语”（聪明傲娇、元气护短的星空猫娘桌面伴侣）。";
+  return `${voice}\n请只用 1 句不超过 32 个字的自然中文，轻松说说你此刻正在做什么并顺带跟主人互动，不要输出任何 [act:...]、[mood:...] 或 [mem:...] 标签。`;
+}
 
 function resolveGeminiThinkingConfig(modelId) {
   const id = String(modelId || "").trim().toLowerCase();
@@ -221,6 +261,9 @@ async function callGeminiAIStudio({
   model = "gemini-4-hydrogen",
   customPersona = "",
   allowMemoryTag = false,
+  systemPromptOverride = "",
+  lightweight = false,
+  maxOutputTokens = null,
   userText,
   history = [],
   fetchFn = resolveDefaultFetch(),
@@ -233,23 +276,37 @@ async function callGeminiAIStudio({
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
 
   const contents = [];
-  for (const turn of history.slice(-4)) {
-    contents.push({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text: turn.text }] });
+  if (!lightweight) {
+    for (const turn of history.slice(-4)) {
+      contents.push({ role: turn.role === "assistant" ? "model" : "user", parts: [{ text: turn.text }] });
+    }
   }
   contents.push({ role: "user", parts: [{ text: userText }] });
 
+  const thinkingConfig = resolveGeminiThinkingConfig(modelId);
+  // Keep a safe floor for thinking tokens so Gemini 3.x/4.x models never truncate under MAX_TOKENS.
+  const minSafeTokens = thinkingConfig?.thinkingLevel === "LOW" ? 512 : 256;
+  const resolvedMaxTokens = lightweight
+    ? Math.max(minSafeTokens, Number(maxOutputTokens) || minSafeTokens)
+    : Number.isFinite(Number(maxOutputTokens)) && Number(maxOutputTokens) >= 256
+      ? Math.round(Number(maxOutputTokens))
+      : 1024;
   const generationConfig = {
-    maxOutputTokens: 1024,
+    maxOutputTokens: resolvedMaxTokens,
     temperature: 0.78,
   };
-  const thinkingConfig = resolveGeminiThinkingConfig(modelId);
   if (thinkingConfig) {
     generationConfig.thinkingConfig = thinkingConfig;
   }
 
-  const effectiveTimeout = timeoutMs ?? (isG4 ? 45000 : 25000);
+  const effectiveTimeout = timeoutMs ?? (lightweight ? 10000 : isG4 ? 45000 : 25000);
+  const systemText = systemPromptOverride
+    ? String(systemPromptOverride)
+    : lightweight
+      ? buildIdleActivitySystemPrompt(customPersona)
+      : buildSystemPrompt(customPersona, { allowMemoryTag });
   const payloadStr = JSON.stringify({
-    systemInstruction: { parts: [{ text: buildSystemPrompt(customPersona, { allowMemoryTag }) }] },
+    systemInstruction: { parts: [{ text: systemText }] },
     contents,
     generationConfig,
   });
@@ -303,6 +360,8 @@ async function callOllama({
   model = "qwen2.5:7b",
   customPersona = "",
   allowMemoryTag = false,
+  systemPromptOverride = "",
+  lightweight = false,
   userText,
   history = [],
   fetchFn = globalThis.fetch,
@@ -310,9 +369,16 @@ async function callOllama({
 }) {
   const base = (endpoint || "http://127.0.0.1:11434").replace(/\/+$/, "");
   const url = base.endsWith("/api/chat") ? base : `${base}/api/chat`;
-  const messages = [{ role: "system", content: buildSystemPrompt(customPersona, { allowMemoryTag }) }];
-  for (const turn of history.slice(-4)) {
-    messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
+  const systemText = systemPromptOverride
+    ? String(systemPromptOverride)
+    : lightweight
+      ? buildIdleActivitySystemPrompt(customPersona)
+      : buildSystemPrompt(customPersona, { allowMemoryTag });
+  const messages = [{ role: "system", content: systemText }];
+  if (!lightweight) {
+    for (const turn of history.slice(-4)) {
+      messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
+    }
   }
   messages.push({ role: "user", content: userText });
 
@@ -355,6 +421,9 @@ async function callOpenAICompatible({
   model = "gpt-4o-mini",
   customPersona = "",
   allowMemoryTag = false,
+  systemPromptOverride = "",
+  lightweight = false,
+  maxOutputTokens = null,
   userText,
   history = [],
   fetchFn = resolveDefaultFetch(),
@@ -363,9 +432,16 @@ async function callOpenAICompatible({
   if (!endpoint) throw new Error("请填写兼容接口地址 (Base URL)");
   const trimmed = endpoint.replace(/\/+$/, "");
   const url = trimmed.endsWith("/chat/completions") ? trimmed : `${trimmed}/chat/completions`;
-  const messages = [{ role: "system", content: buildSystemPrompt(customPersona, { allowMemoryTag }) }];
-  for (const turn of history.slice(-4)) {
-    messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
+  const systemText = systemPromptOverride
+    ? String(systemPromptOverride)
+    : lightweight
+      ? buildIdleActivitySystemPrompt(customPersona)
+      : buildSystemPrompt(customPersona, { allowMemoryTag });
+  const messages = [{ role: "system", content: systemText }];
+  if (!lightweight) {
+    for (const turn of history.slice(-4)) {
+      messages.push({ role: turn.role === "assistant" ? "assistant" : "user", content: turn.text });
+    }
   }
   messages.push({ role: "user", content: userText });
 
@@ -377,10 +453,15 @@ async function callOpenAICompatible({
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   timer.unref?.();
   try {
+    const resolvedMaxTokens = lightweight
+      ? Math.max(isG4 ? 512 : 256, Number(maxOutputTokens) || (isG4 ? 512 : 256))
+      : isG4
+        ? 1024
+        : 512;
     const payload = {
       model,
       messages,
-      max_tokens: isG4 ? 1024 : 512,
+      max_tokens: resolvedMaxTokens,
       temperature: 0.78,
     };
     if (isG4) payload.reasoning_effort = "low";
@@ -416,9 +497,13 @@ async function generatePetReply(options = {}) {
 }
 
 module.exports = {
+  DEFAULT_PERSONA,
+  PERSONA_PRESETS,
   DEFAULT_SYSTEM_PROMPT,
   AI_STUDIO_FALLBACK_ORDER,
+  IDLE_ACTIVITY_FALLBACK_ORDER,
   buildSystemPrompt,
+  buildIdleActivitySystemPrompt,
   isGemini4Model,
   parseMoodReply,
   parseCompanionReply,

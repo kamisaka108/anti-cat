@@ -53,12 +53,17 @@
   let lastPlayedIdleAction = null;
   let idleRotateTimer = null;
   let idlePreloadTimer = null;
+  let lastIdleBroadcastAt = 0;
+  const lastIdleActionBroadcastAt = new Map();
 
   let currentWorkAction = null;
   let lastWorkKind = null;
+  let lastCompactStamp = 0;
   let workRotateTimer = null;
   let workPreloadTimer = null;
   let lastWarningTierAction = null;
+  let lastEdgeMode = "";
+  let lastGreetingPool = null;
 
   let clickStreak = 0;
   let clickStreakTimer = null;
@@ -347,6 +352,7 @@
             player.play(picked.actionId, { loop: true });
           } else {
             triggerOneShot(picked.actionId, { priority: "idle-rotate", withAudio: false });
+            maybeBroadcastIdleActivity(picked);
           }
         }
       }
@@ -521,6 +527,8 @@
         player.preload("被吓一跳");
       } else if (snapshot.patrol.phase === "caught" && snapshot.patrol.walkActionId) {
         player.preload(snapshot.patrol.walkActionId);
+      } else if (snapshot.patrol.phase === "edge-sleep" || snapshot.patrol.phase === "edge-sleep-reveal") {
+        player.preload("打瞌睡被惊醒");
       }
       if (snapshot.patrol.loop) {
         patrolOneShotPhase = null;
@@ -628,6 +636,50 @@
     return true;
   }
 
+  function syncEdgeVisual() {
+    if (!snapshot) return;
+    const s = snapshot.settings || {};
+    const toastOpen = !$("ai-toast")?.hidden;
+    const bubbleOpen = !closed && Boolean(s.bubbleOn);
+    const blocked =
+      Boolean(s.reducedMotion) ||
+      Boolean(pointer) ||
+      ["dragged", "thinking", "error"].includes(snapshot.state) ||
+      bubbleOpen ||
+      toastOpen;
+
+    let mode = "";
+    let side = "";
+    if (!blocked) {
+      const patrolEdge = snapshot.patrol?.edgeMode;
+      if (patrolEdge === "tucked" || patrolEdge === "peek" || patrolEdge === "sleep") {
+        side = snapshot.patrol.edgeSide || snapshot.dockSide || "right";
+        mode = patrolEdge === "tucked" && motionHovered ? "peek" : patrolEdge;
+      } else if (
+        !snapshot.patrol &&
+        mascot.dataset.action === IdlePolicy?.SLEEP_ACTION_ID &&
+        (snapshot.dockSide === "left" || snapshot.dockSide === "right") &&
+        s.awayPatrolOn !== false
+      ) {
+        side = snapshot.dockSide;
+        mode = motionHovered ? "" : "sleep";
+      }
+    }
+
+    if (mode && side) {
+      mascot.dataset.edgeMode = mode;
+      mascot.dataset.edgeSide = side;
+      if (mode === "peek" && lastEdgeMode !== "peek") {
+        const tag = $("edge-peek-tag");
+        if (tag && personality) tag.textContent = personality.say("edgePeek");
+      }
+    } else {
+      delete mascot.dataset.edgeMode;
+      delete mascot.dataset.edgeSide;
+    }
+    lastEdgeMode = mode;
+  }
+
   function render() {
     if (!snapshot) return;
     const s = snapshot.settings;
@@ -651,6 +703,7 @@
     syncSprite();
 
     bubbleVisibility(!closed && s.bubbleOn);
+    syncEdgeVisual();
     for (const id of ["quota", "ai-panel", "value", "detail"]) $(id).hidden = true;
     $("title").textContent = "Gemini Models";
     $("meta").textContent = "";
@@ -770,9 +823,24 @@
       $("title").textContent = "喵言喵语";
       $("value").hidden = false;
       $("value").classList.add("agy-phrase");
-      if (talkState !== (snapshot.persistentState || snapshot.state)) {
-        talkState = snapshot.persistentState || snapshot.state;
-        talkLine = personality.say(talkState === "offline" ? "idle" : talkState);
+      const effTalkState = snapshot.persistentState || snapshot.state;
+      const effWorkKey = effTalkState === "thinking" ? `thinking:${snapshot.recentWork?.workKind || "think"}` : effTalkState;
+      if (talkState !== effWorkKey) {
+        talkState = effWorkKey;
+        if (effTalkState === "thinking") {
+          const workPool = WorkActivity?.workKindLinePool?.(snapshot.recentWork?.workKind) || "thinking";
+          talkLine = personality.say(workPool);
+        } else if (effTalkState === "idle" || effTalkState === "offline") {
+          const periodPool = IdlePolicy?.greetingPoolForHour?.(new Date().getHours()) || null;
+          if (periodPool && periodPool !== lastGreetingPool) {
+            lastGreetingPool = periodPool;
+            talkLine = personality.say(periodPool);
+          } else {
+            talkLine = personality.say("idle");
+          }
+        } else {
+          talkLine = personality.say(effTalkState);
+        }
       }
       $("value").textContent = talkLine;
       $("meta").textContent = "点点本喵，再聊一句";
@@ -788,6 +856,7 @@
 
   function formatReplyModelMeta(reply, isProactive = false) {
     if (reply?.localAlarm) return "本地闹钟 · 0 Token";
+    if (reply?.localFastReply) return reply.model || "本地快响 · 0 Token";
     if (reply?.fallbackFrom) {
       const base = `${reply.model || snapshot?.settings?.aiModel || "AI 伴侣"} · 自动顺延(${reply.fallbackFrom})`;
       return isProactive ? `${base} · 主动` : base;
@@ -940,6 +1009,140 @@
       box.append(btn);
     }
     box.hidden = false;
+  }
+
+  function buildIdleActivityOptions(carePreset) {
+    const sayLine = (key, fallback) => (personality ? personality.say(key) : fallback) || fallback;
+    if (carePreset === "mealtime") {
+      return [
+        {
+          label: "这就去吃饭",
+          primary: true,
+          onClick: () => {
+            triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 干饭愉快",
+              text: sayLine("careMealGo", "这才乖嘛！快去吃顿热乎饭，本喵守好电脑等你满血回来~"),
+              mood: "proud",
+              meta: "本地回应 · 0 Token",
+              durationMs: 4800,
+              withCue: false,
+            });
+          },
+        },
+        {
+          label: "20 分钟后叫我",
+          onClick: async () => {
+            const res = await api.careAction?.({
+              kind: "snooze-care",
+              trigger: "idle-meal",
+              delayMinutes: 20,
+              label: "去吃顿热乎饭",
+            });
+            const t = res?.alarm?.timeLabel ? `（${res.alarm.timeLabel}）` : "";
+            showAiToast({
+              title: "✦ 本地闹钟已定好",
+              text: `好哒~ 20 分钟后${t}准时提醒你去吃饭，届时不许再拖啦！`,
+              mood: "proud",
+              meta: "本地闹钟 · 0 Token",
+              durationMs: 5500,
+              withCue: false,
+            });
+          },
+        },
+      ];
+    }
+    if (carePreset === "sleepy") {
+      return [
+        {
+          label: "伸个懒腰歇会儿",
+          primary: true,
+          onClick: () => {
+            triggerOneShot(pickActTagAction("cheer") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
+            showAiToast({
+              title: "✦ 星语 · 放松一下",
+              text: sayLine("careStretchGo", "嗯嗯，站起来甩甩手腕、看看远处，本喵替你盯着屏幕呢~"),
+              mood: "proud",
+              meta: "本地回应 · 0 Token",
+              durationMs: 4800,
+              withCue: false,
+            });
+          },
+        },
+        {
+          label: "先忙完这段",
+          onClick: () => {
+            hideAiToast();
+          },
+        },
+      ];
+    }
+    return [];
+  }
+
+  function maybeBroadcastIdleActivity(picked) {
+    if (!picked?.actionId || !snapshot || !personality || !IdlePolicy?.classifyIdleBroadcast) return;
+    const s = snapshot.settings || {};
+    const mode = s.idleBroadcastMode || "local";
+    if (mode === "off" || s.easterEggs === false) return;
+    if (isHostSuspended() || pointer || aiAsking || snapshot.patrol || document.hidden) return;
+    if (!closed && s.bubbleOn) return;
+    if (!$("ai-toast")?.hidden) return;
+
+    const meta = IdlePolicy.classifyIdleBroadcast(picked.actionId, picked.category);
+    if (!meta) return;
+
+    const nowMs = Date.now();
+    const isPriorityRoutine = meta.group === "mealtime" || meta.group === "morningRoutine" || meta.group === "sleepy";
+    const globalGapMs = isPriorityRoutine ? 6 * 60000 : 10 * 60000;
+    const perActionGapMs = 90 * 60000;
+    if (lastIdleBroadcastAt > 0 && nowMs - lastIdleBroadcastAt < globalGapMs) return;
+    const prevActAt = lastIdleActionBroadcastAt.get(picked.actionId) || 0;
+    if (prevActAt > 0 && nowMs - prevActAt < perActionGapMs) return;
+    if (meta.sampleRate < 1 && Math.random() > meta.sampleRate) return;
+
+    lastIdleBroadcastAt = nowMs;
+    lastIdleActionBroadcastAt.set(picked.actionId, nowMs);
+
+    const localText = personality.say(meta.linePool);
+    const options = buildIdleActivityOptions(meta.carePreset);
+    const present = (text, metaLabel) => {
+      if (!snapshot || isHostSuspended() || pointer || aiAsking || !$("ai-toast")?.hidden) return;
+      if (!closed && snapshot.settings?.bubbleOn) return;
+      showAiToast({
+        title: meta.title,
+        text,
+        mood: "",
+        meta: metaLabel,
+        durationMs: 7500,
+        withCue: false,
+        options,
+        runScript: false,
+      });
+    };
+
+    if (mode === "ai" && s.aiEnabled && typeof api.idleActivity === "function") {
+      api
+        .idleActivity({
+          actionId: picked.actionId,
+          category: picked.category || "",
+          group: meta.group,
+          needsTime: meta.needsTime,
+        })
+        .then((res) => {
+          if (res?.ok && res.reply?.text) {
+            present(res.reply.text, "小活动轻实况 · AI");
+          } else {
+            present(localText, "小活动实况 · 0 Token");
+          }
+        })
+        .catch(() => {
+          present(localText, "小活动实况 · 0 Token");
+        });
+      return;
+    }
+
+    present(localText, "小活动实况 · 0 Token");
   }
 
   function buildCareOptions(trigger) {
@@ -1115,7 +1318,10 @@
     renderToastOptions([]);
     renderToastMemoryBar([]);
     aiToastHideAnim = setTimeout(() => {
-      if (toast.dataset.open !== "true") toast.hidden = true;
+      if (toast.dataset.open !== "true") {
+        toast.hidden = true;
+        syncEdgeVisual();
+      }
     }, snapshot?.settings?.reducedMotion ? 0 : 180);
     api.quickChatClosed?.();
   }
@@ -1196,6 +1402,7 @@
     $("ai-toast-open").hidden = !aiOn;
     $("ai-toast-composer").hidden = !((aiOn || allowComposerWhenDisabled) && keepComposer);
     toast.hidden = false;
+    syncEdgeVisual();
     positionAiToast();
     void toast.offsetWidth;
     requestAnimationFrame(() => {
@@ -1238,10 +1445,15 @@
     }
     render();
     try {
-      const res = await api.aiAsk({ question });
+      const moodSnapshot = interactionMood ? interactionMood.getSnapshot() : null;
+      const res = await api.aiAsk({ question, moodSnapshot });
       if (res?.ok && res.reply) {
         inputEl.value = "";
         const isLocalAlarm = Boolean(res.reply.localAlarm);
+        const isLocalFastReply = Boolean(res.reply.localFastReply);
+        if (res.reply.localEffect === "pat" && interactionMood) {
+          interactionMood.recordPet();
+        }
         const alarmOptions =
           res.reply.localAlarm?.type === "added" && res.reply.localAlarm.alarm?.id
             ? [
@@ -1262,13 +1474,13 @@
               ]
             : [];
         showAiToast({
-          title: isLocalAlarm ? "✦ 本地闹钟" : "✦ 星语 · AI 回复",
+          title: isLocalAlarm ? "✦ 本地闹钟" : isLocalFastReply ? "✦ 星语 · 本地回应" : "✦ 星语 · AI 回复",
           text: res.reply.text,
           mood: res.reply.mood,
           cues: res.reply.cues || [],
           meta: formatReplyModelMeta(res.reply, false),
           keepComposer: fromToast,
-          allowComposerWhenDisabled: isLocalAlarm || openedViaQuickChat,
+          allowComposerWhenDisabled: isLocalAlarm || isLocalFastReply || openedViaQuickChat,
           savedMemories: res.reply.savedMemories || [],
           options: alarmOptions,
           runScript: true,
@@ -1528,6 +1740,7 @@
 
   motion.addEventListener("pointerenter", (e) => {
     motionHovered = true;
+    syncEdgeVisual();
     if (snapshot?.settings?.reducedMotion || !character) return;
     const region = detectRegion(e.clientX, e.clientY);
     const pool = region === "head" ? "clickHead" : region === "body" ? "clickBody" : "clickDefault";
@@ -1535,6 +1748,7 @@
   });
   motion.addEventListener("pointerleave", () => {
     motionHovered = false;
+    syncEdgeVisual();
   });
 
   motion.addEventListener("pointerdown", (e) => {
@@ -1746,6 +1960,20 @@
       else clearWorkTimers();
     }
     if (
+      data.recentWork?.workKind === "compact" &&
+      data.recentWork.updatedAt &&
+      data.recentWork.updatedAt !== lastCompactStamp
+    ) {
+      lastCompactStamp = data.recentWork.updatedAt;
+      if (!data.settings?.reducedMotion && character?.actionsById?.["原地重力下蹲压缩"]) {
+        triggerOneShot("原地重力下蹲压缩", { priority: "work", withAudio: false });
+      }
+      if (selected === "talk" && !closed && personality) {
+        talkState = "thinking:compact";
+        talkLine = personality.say("workCompact");
+      }
+    }
+    if (
       data.state === "thinking" ||
       (prev?.state === "thinking" && data.state !== "thinking") ||
       (prev?.patrol?.phase && !data.patrol) ||
@@ -1753,6 +1981,10 @@
       (prev?.visibility?.hostFocused === false && data.visibility?.hostFocused !== false)
     ) {
       markUserInteraction();
+      const curPeriod = IdlePolicy?.greetingPoolForHour?.(new Date().getHours()) || null;
+      if (curPeriod && curPeriod !== lastGreetingPool) {
+        talkState = null;
+      }
     }
     if (data.settings?.awayPatrolOn !== false && !data.settings?.reducedMotion && isHostSuspended(data)) {
       player.preload("被吓一跳");
@@ -1935,6 +2167,7 @@
     mascot.dataset.facing = snapshot.facing || "left";
     if (!$("ai-toast").hidden) positionAiToast();
     syncSprite();
+    syncEdgeVisual();
   });
 
   const ambient = setInterval(() => reaction(false, false), 30000);

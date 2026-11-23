@@ -1,5 +1,5 @@
-const { AISentinel, buildCompactContext, detectManualIntents, normalizeModelId } = require("../domain/ai-sentinel.cjs");
-const { generatePetReply, AI_STUDIO_FALLBACK_ORDER } = require("../adapters/ai-provider.cjs");
+const { AISentinel, buildCompactContext, buildIdleActivityPrompt, detectManualIntents, normalizeModelId } = require("../domain/ai-sentinel.cjs");
+const { generatePetReply, AI_STUDIO_FALLBACK_ORDER, IDLE_ACTIVITY_FALLBACK_ORDER } = require("../adapters/ai-provider.cjs");
 const { ScreenSense } = require("../adapters/screen-sense.cjs");
 
 function isRetryableModelFailure(error) {
@@ -56,6 +56,7 @@ class AICompanion {
     lowestQuota = null,
     awayInfo = null,
     careInfo = null,
+    moodSnapshot = null,
   } = {}) {
     if (this.busy) {
       return { ok: false, reason: "busy", error: "本喵正在思考上一条问题，等一下下~" };
@@ -105,6 +106,7 @@ class AICompanion {
         lowestQuota,
         awayInfo,
         careInfo,
+        moodSnapshot,
         memoryDigest: memoryEnabled
           ? this.memoryStore.formatDigest(200, {
               includeTopics: isWorkTrigger || wantsWorkManual,
@@ -217,6 +219,106 @@ class AICompanion {
       }
       if (isManual) this.lastError = message;
       return { ok: false, error: message, silent: !isManual, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async runIdleActivity({
+    settings = {},
+    actionId = "",
+    category = "",
+    group = "",
+    needsTime = false,
+  } = {}) {
+    if (this.busy) {
+      return { ok: false, skipped: true, reason: "busy" };
+    }
+    const gate = this.sentinel.evaluateIdleActivity({ settings, actionId, busy: this.busy });
+    if (!gate.trigger) {
+      return { ok: false, skipped: true, reason: gate.reason };
+    }
+
+    this.busy = true;
+    try {
+      const prompt = buildIdleActivityPrompt({
+        actionId,
+        category,
+        group,
+        needsTime,
+        now: this.sentinel.now(),
+      });
+      // Count towards daily budget, but never overwrite lastCallAt so real work/care triggers stay responsive.
+      this.sentinel.recordCall({ updateGlobalCooldown: false });
+
+      const provider = settings.aiProvider || "gemini-ai-studio";
+      const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
+      let candidates;
+      if (provider === "gemini-ai-studio") {
+        const useFallback = settings.aiAutoFallback !== false;
+        const preferred = useFallback
+          ? [...IDLE_ACTIVITY_FALLBACK_ORDER, primaryModel]
+          : [primaryModel];
+        candidates = this.sentinel.pickFallbackCandidates(preferred[0], true, preferred.slice(1)).slice(0, 4);
+      } else {
+        candidates = [primaryModel];
+      }
+
+      let reply = null;
+      let usedModel = candidates[0];
+      let lastFailure = null;
+      for (let i = 0; i < candidates.length; i++) {
+        const candidateModel = candidates[i];
+        const hasNext = i + 1 < candidates.length;
+        try {
+          reply = await this.generateFn({
+            provider,
+            model: candidateModel,
+            customPersona: settings.aiPersonaPrompt || "",
+            lightweight: true,
+            endpoint: settings.aiEndpoint,
+            apiKey: settings.aiApiKey,
+            userText: prompt,
+            history: [],
+            timeoutMs: 9000,
+            maxRetries: 0,
+          });
+          usedModel = normalizeModelId(reply?.model || candidateModel) || candidateModel;
+          break;
+        } catch (err) {
+          lastFailure = err;
+          if (err?.isNetworkError) throw err;
+          if (err?.status === 429 || /\(429/.test(String(err?.message || ""))) {
+            this.sentinel.markModelUnavailable(candidateModel, err.retryAfterMs || 30 * 60000);
+          } else if (err?.status === 502 || err?.status === 503 || err?.status === 504) {
+            this.sentinel.markModelUnavailable(candidateModel, 3 * 60000);
+          } else if (err?.status === 404) {
+            this.sentinel.markModelUnavailable(candidateModel, 6 * 3600000);
+          }
+          if (!hasNext || !isRetryableModelFailure(err)) throw err;
+        }
+      }
+      if (!reply?.text) throw lastFailure || new Error("轻实况未返回文本");
+
+      this.sentinel.markIdleActivity(actionId);
+      const trimmedText = String(reply.text).replace(/\s+/g, " ").trim().slice(0, 60);
+      return {
+        ok: true,
+        reply: {
+          text: trimmedText,
+          mood: "",
+          model: usedModel,
+          trigger: "idle-activity",
+          lightweight: true,
+          at: Date.now(),
+        },
+        stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40),
+      };
+    } catch (error) {
+      if (error?.status === 429 || /\(429/.test(String(error?.message || ""))) {
+        this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
+      }
+      return { ok: false, skipped: true, silent: true, reason: "provider-error" };
     } finally {
       this.busy = false;
     }

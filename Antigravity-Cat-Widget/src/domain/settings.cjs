@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = {
   awayPatrolReturnMode: "auto",
   idleRotationOn: true,
   idleFrequency: "normal",
+  idleBroadcastMode: "local",
   workRotationOn: true,
   taskNoticeOn: true,
   taskNoticeBackgroundOnly: true,
@@ -58,6 +59,7 @@ const ALLOWED_SCALES = [140, 180, 220, 260, 300];
 const ALLOWED_SOUND_SETS = ["original", "wood-tap", "bubble-pop", "soft-spring"];
 const ALLOWED_PACKS = ["gemini"];
 const ALLOWED_FREQUENCIES = ["quiet", "normal", "lively"];
+const ALLOWED_IDLE_BROADCAST_MODES = ["off", "local", "ai"];
 const ALLOWED_AI_PROVIDERS = ["gemini-ai-studio", "ollama", "openai-compatible"];
 const ALLOWED_PATROL_RETURN_MODES = ["auto", "manual"];
 const ALLOWED_QUICK_CHAT_HOTKEYS = [
@@ -117,6 +119,7 @@ class SettingsManager {
     s.soundSet = ALLOWED_SOUND_SETS.includes(s.soundSet) ? s.soundSet : "bubble-pop";
     s.characterPack = ALLOWED_PACKS.includes(s.characterPack) ? s.characterPack : "gemini";
     s.idleFrequency = ALLOWED_FREQUENCIES.includes(s.idleFrequency) ? s.idleFrequency : "normal";
+    s.idleBroadcastMode = ALLOWED_IDLE_BROADCAST_MODES.includes(s.idleBroadcastMode) ? s.idleBroadcastMode : "local";
     s.turnCostDurationMs = finite(s.turnCostDurationMs, 5000, 0, 60000);
     s.bubblePage = ["quota", "today", "latest", "talk", "ai"].includes(s.bubblePage) ? s.bubblePage : "quota";
     s.manualWeeklyPercent = finite(s.manualWeeklyPercent, null, 0, 100);

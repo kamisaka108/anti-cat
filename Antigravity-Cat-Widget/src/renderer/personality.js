@@ -39,6 +39,8 @@
       this.sulking = false;
       this.lastTouchAt = this.now();
       this.lastPokeAt = 0;
+      this.lastPetAt = 0;
+      this.lastSoothedAt = 0;
     }
 
     decay(ts = this.now()) {
@@ -56,6 +58,18 @@
     resetMood() {
       this.annoyance = 0;
       this.sulking = false;
+      this.lastSoothedAt = 0;
+    }
+
+    getSnapshot(ts = this.now()) {
+      this.decay(ts);
+      return {
+        affection: this.affection,
+        annoyance: this.annoyance,
+        sulking: Boolean(this.sulking),
+        recentlySoothed: this.lastSoothedAt > 0 && ts - this.lastSoothedAt <= 120000,
+        recentlyPatted: this.lastPetAt > 0 && ts - this.lastPetAt <= 120000,
+      };
     }
 
     recordPoke({ region = "other", wasSleeping = false, streak = 1 } = {}) {
@@ -74,6 +88,8 @@
           this.sulking = false;
           this.annoyance = 0;
           this.affection = Math.min(100, this.affection + 6);
+          this.lastPetAt = ts;
+          this.lastSoothedAt = ts;
           return { kind: "soothed", expression: "shy", linePool: "soothed", actionPool: "soothed", affection: this.affection, sulking: false };
         }
         this.annoyance = Math.min(10, this.annoyance + 1);
@@ -106,10 +122,12 @@
     recordPet() {
       const ts = this.now();
       this.decay(ts);
+      this.lastPetAt = ts;
       if (this.sulking) {
         this.sulking = false;
         this.annoyance = 0;
         this.affection = Math.min(100, this.affection + 8);
+        this.lastSoothedAt = ts;
         return { kind: "soothed", expression: "shy", linePool: "soothed", actionPool: "soothed", affection: this.affection, sulking: false };
       }
       this.annoyance = Math.max(0, this.annoyance - 1);

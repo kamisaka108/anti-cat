@@ -12,6 +12,30 @@
     $("soundSet").append(o);
   }
 
+  const personaPresets = Array.isArray(data.personaPresets) ? data.personaPresets : [];
+  const personaPresetButtons = [];
+  const presetBox = $("persona-presets");
+  if (presetBox && personaPresets.length) {
+    for (const preset of personaPresets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "persona-chip";
+      btn.textContent = preset.label;
+      btn.dataset.presetId = preset.id;
+      btn.onclick = () => {
+        const nextPrompt = preset.prompt || "";
+        const el = $("aiPersonaPrompt");
+        if (el) el.value = nextPrompt;
+        save(
+          { aiPersonaPrompt: nextPrompt },
+          nextPrompt ? `已应用「${preset.label}」预设` : "已恢复默认星语傲娇人设"
+        );
+      };
+      presetBox.append(btn);
+      personaPresetButtons.push({ btn, prompt: preset.prompt || "" });
+    }
+  }
+
   const keys = [
     "hostWindowOnly",
     "easterEggs",
@@ -19,6 +43,7 @@
     "awayPatrolReturnMode",
     "idleRotationOn",
     "idleFrequency",
+    "idleBroadcastMode",
     "workRotationOn",
     "taskNoticeOn",
     "taskNoticeBackgroundOnly",
@@ -95,6 +120,12 @@
         if (el.type === "checkbox") el.checked = Boolean(data.settings[key]);
         else el.value = key === "volume" ? Math.round(data.settings.volume * 100) : data.settings[key] ?? "";
       }
+    }
+    const curPersona = String(data.settings.aiPersonaPrompt || "").trim();
+    for (const item of personaPresetButtons) {
+      const matched = curPersona === item.prompt.trim();
+      item.btn.classList.toggle("is-active", matched);
+      item.btn.setAttribute("aria-pressed", String(matched));
     }
 
     const aiStats = data.aiState?.stats || { callsUsed: 0, dailyMax: data.settings.aiDailyMaxCalls || 40 };

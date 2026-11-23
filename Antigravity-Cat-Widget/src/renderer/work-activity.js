@@ -12,9 +12,21 @@
     command: ["工作状态-忙碌点按", "写代码", "工作状态-思考冒泡"],
     search: ["工作状态-原地踱步张望", "工作状态-思考冒泡", "工作状态-清点归档"],
     read: ["工作状态-清点归档", "工作状态-思考冒泡", "写代码"],
-    delegate: ["轻快记录", "工作状态-思考冒泡", "工作状态-忙碌点按"],
+    delegate: ["轻快记录", "星星精灵现世", "工作状态-思考冒泡"],
+    compact: ["原地重力下蹲压缩", "工作状态-清点归档"],
     think: ["工作状态-思考冒泡", "写代码", "深度思考碎碎念", "工作状态-清点归档", "工作状态-原地踱步张望"],
   };
+
+  const WORK_KIND_LINE_POOLS = {
+    compact: "workCompact",
+    delegate: "workDelegate",
+    search: "workSearch",
+    edit: "workEdit",
+  };
+
+  function workKindLinePool(workKind) {
+    return WORK_KIND_LINE_POOLS[workKind] || "thinking";
+  }
 
   const WORK_ROTATE_MIN_MS = 11000;
   const WORK_ROTATE_MAX_MS = 19000;
@@ -71,11 +83,13 @@
   const api = {
     TOOL_CATEGORY_RULES,
     WORK_KIND_ACTIONS,
+    WORK_KIND_LINE_POOLS,
     WORK_ROTATE_MIN_MS,
     WORK_ROTATE_MAX_MS,
     extractToolNames,
     classifyWorkKind,
     isWaitingForUserTool,
+    workKindLinePool,
     nextWorkRotationDelay,
     pickWorkAction,
   };

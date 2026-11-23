@@ -176,12 +176,110 @@
   }
 
   const MEAL_ACTION_IDS = new Set(["吃早餐", "吃午餐", "吃晚餐", "涮火锅", "吃长寿面"]);
+  const MORNING_ROUTINE_IDS = new Set(["晨间刷牙"]);
+  const SLEEPY_ROUTINE_IDS = new Set(["哈欠连天", "超大伸懒腰"]);
+  const SNACK_ACTION_IDS = new Set(["大口吃零食", "吃Token", "吃白饭"]);
+  const PLAY_ACTION_IDS = new Set([
+    "下五子棋",
+    "原地专心玩魔方",
+    "荡秋千",
+    "吹气球",
+    "抽陀螺",
+    "玩水枪",
+    "骑木马",
+    "原地蹲下玩玩具汽车",
+  ]);
   const TALENT_CATEGORIES = new Set(["才艺表演", "魔法特效"]);
 
   function classifyIdleTheater(actionId, category = "") {
     if (MEAL_ACTION_IDS.has(actionId)) return "mealtime";
     if (TALENT_CATEGORIES.has(category)) return "talent";
     return null;
+  }
+
+  function classifyIdleBroadcast(actionId, category = "") {
+    if (!actionId) return null;
+    if (MORNING_ROUTINE_IDS.has(actionId)) {
+      return {
+        group: "morningRoutine",
+        linePool: "morningRoutine",
+        title: "✦ 星语 · 晨间起居",
+        needsTime: true,
+        carePreset: null,
+        sampleRate: 1.0,
+      };
+    }
+    if (MEAL_ACTION_IDS.has(actionId)) {
+      return {
+        group: "mealtime",
+        linePool: "mealtime",
+        title: "✦ 星语 · 干饭实况",
+        needsTime: true,
+        carePreset: "mealtime",
+        sampleRate: 1.0,
+      };
+    }
+    if (SLEEPY_ROUTINE_IDS.has(actionId)) {
+      return {
+        group: "sleepy",
+        linePool: "sleepyRoutine",
+        title: "✦ 星语 · 伸个懒腰",
+        needsTime: true,
+        carePreset: "sleepy",
+        sampleRate: 1.0,
+      };
+    }
+    if (Object.hasOwn(SEASON_MONTHS, actionId)) {
+      return {
+        group: "seasonal",
+        linePool: "seasonal",
+        title: "✦ 星语 · 时令小记",
+        needsTime: false,
+        carePreset: null,
+        sampleRate: 0.75,
+      };
+    }
+    if (SNACK_ACTION_IDS.has(actionId)) {
+      return {
+        group: "snack",
+        linePool: "snack",
+        title: "✦ 星语 · 偷嘴现场",
+        needsTime: false,
+        carePreset: null,
+        sampleRate: 0.45,
+      };
+    }
+    if (PLAY_ACTION_IDS.has(actionId)) {
+      return {
+        group: "play",
+        linePool: "play",
+        title: "✦ 星语 · 摸鱼玩耍",
+        needsTime: false,
+        carePreset: null,
+        sampleRate: 0.35,
+      };
+    }
+    if (TALENT_CATEGORIES.has(category)) {
+      return {
+        group: "talent",
+        linePool: "talent",
+        title: "✦ 星语 · 限定才艺",
+        needsTime: false,
+        carePreset: null,
+        sampleRate: 0.45,
+      };
+    }
+    return null;
+  }
+
+  function greetingPoolForHour(hour = new Date().getHours()) {
+    const h = Number.isFinite(Number(hour)) ? ((Math.floor(Number(hour)) % 24) + 24) % 24 : 12;
+    if (h < 5) return "greetDawn";
+    if (h < 11) return "greetMorning";
+    if (h < 14) return "greetNoon";
+    if (h < 18) return "greetAfternoon";
+    if (h < 22) return "greetEvening";
+    return "greetNight";
   }
 
   const api = {
@@ -196,6 +294,8 @@
     buildIdleGroups,
     pickIdleRotation,
     classifyIdleTheater,
+    classifyIdleBroadcast,
+    greetingPoolForHour,
   };
 
   root.StarIdlePolicy = api;

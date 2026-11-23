@@ -1390,3 +1390,308 @@ test("parseScriptedReply parses multi-cue [act:...] offsets, strips invalid tags
   assert.equal(sp.isCached("待机呼吸休闲"), true);
   sp.destroy();
 });
+
+test("v1.7 P1: enriched persona presets, InteractionMood continuity in buildCompactContext, and 0-Token local fast replies", () => {
+  const { DEFAULT_PERSONA, PERSONA_PRESETS, buildSystemPrompt } = require("../src/adapters/ai-provider.cjs");
+  const { buildCompactContext, tryLocalFastReply } = require("../src/domain/ai-sentinel.cjs");
+  const { InteractionMood } = require("../src/renderer/personality.js");
+
+  assert(DEFAULT_PERSONA.includes("猫耳") && DEFAULT_PERSONA.includes("猫尾"));
+  assert(buildSystemPrompt("").includes(DEFAULT_PERSONA));
+  assert.equal(PERSONA_PRESETS.length, 4);
+  assert.equal(PERSONA_PRESETS[0].prompt, "");
+  for (const preset of PERSONA_PRESETS) {
+    assert(preset.label && preset.prompt.length <= 240);
+  }
+
+  let fakeNow = new Date("2026-11-23T14:30:00").getTime();
+  const mood = new InteractionMood({ now: () => fakeNow, affection: 50 });
+
+  // Neutral mood adds zero noise to compact context.
+  const neutralCtx = buildCompactContext({
+    trigger: "manual",
+    userQuestion: "今天天气不错",
+    moodSnapshot: mood.getSnapshot(fakeNow),
+    now: fakeNow,
+  });
+  assert.equal(neutralCtx, "今天天气不错");
+
+  // Sulking mood injects concise mood signal into prompt.
+  for (let i = 1; i <= 4; i++) {
+    mood.recordPoke({ region: "body", streak: i });
+  }
+  const sulkSnap = mood.getSnapshot(fakeNow);
+  assert.equal(sulkSnap.sulking, true);
+  const sulkCtx = buildCompactContext({
+    trigger: "manual",
+    userQuestion: "干嘛不理我",
+    moodSnapshot: sulkSnap,
+    now: fakeNow,
+  });
+  assert(sulkCtx.includes("当前心情=正在闹别扭"));
+
+  // Gentle head pet transitions to recentlySoothed & high affection injects affinity hint.
+  mood.recordPet();
+  mood.affection = 82;
+  const soothedCtx = buildCompactContext({
+    trigger: "manual",
+    userQuestion: "消气了吗",
+    moodSnapshot: mood.getSnapshot(fakeNow),
+    now: fakeNow,
+  });
+  assert(soothedCtx.includes("刚被摸头哄好"));
+  assert(soothedCtx.includes("亲密度=偏高"));
+
+  // Local 0-Token fast replies cover pat, greetings, clock, quota, mood/intro, and skip general questions.
+  const patSulk = tryLocalFastReply("摸摸头", { now: fakeNow, moodSnapshot: sulkSnap });
+  assert.equal(patSulk?.localEffect, "pat");
+  assert(patSulk.text.includes("原谅"));
+
+  const clockReply = tryLocalFastReply("现在几点了", { now: fakeNow });
+  assert(clockReply?.text.includes("14:30"));
+
+  const quotaReply = tryLocalFastReply("额度还剩多少", {
+    now: fakeNow,
+    lowestQuota: 45,
+    quotaWindows: { fiveHour: 88, weekly: 45, argonWeekly: 60 },
+  });
+  assert(quotaReply?.text.includes("H2 5h 88%") && quotaReply.text.includes("周 45%"));
+
+  const nightReply = tryLocalFastReply("晚安", { now: fakeNow, callMe: "船长" });
+  assert(nightReply?.text.includes("船长") && nightReply.cues?.[0]?.act === "sleepy");
+
+  assert.equal(tryLocalFastReply("帮我解释一下 Rust 生命周期怎么写", { now: fakeNow }), null);
+});
+
+test("v1.7 P3: AwayPatrol edge-tuck/peek/sleep integration, TranscriptAdapter compact detection, and 6-period greetings", () => {
+  const {
+    AwayPatrolController,
+    EDGE_PEEK_ACTION_IDS,
+    EDGE_SLEEP_ACTION_ID,
+    EDGE_WAKE_ACTION_ID,
+    pickAwayBehavior,
+  } = require("../src/domain/away-patrol.cjs");
+  const WorkActivity = require("../src/renderer/work-activity.js");
+  const IdlePolicy = require("../src/renderer/idle-policy.js");
+  const { CharacterPack } = require("../src/domain/character-pack.cjs");
+  const dlg = require("../assets/dialogue/zh-CN.json").lines;
+  const pack = new CharacterPack();
+
+  // Verify every P3 action & dialogue pool exists.
+  for (const id of [...EDGE_PEEK_ACTION_IDS, EDGE_SLEEP_ACTION_ID, EDGE_WAKE_ACTION_ID, ...WorkActivity.WORK_KIND_ACTIONS.compact, ...WorkActivity.WORK_KIND_ACTIONS.delegate]) {
+    assert(pack.getAction(id), `Missing P3 action: ${id}`);
+  }
+  for (const key of ["edgePeek", "workCompact", "workDelegate", "workSearch", "workEdit", "greetDawn", "greetMorning", "greetNoon", "greetAfternoon", "greetEvening", "greetNight"]) {
+    assert(Array.isArray(dlg[key]) && dlg[key].length >= 2, `Missing P3 dialogue pool: ${key}`);
+  }
+
+  // Behavior selection weights late night towards edge-sleep while keeping low rolls on patrol.
+  assert.equal(pickAwayBehavior(() => 0.1, 15), "patrol");
+  assert.equal(pickAwayBehavior(() => 0.55, 15), "edge-peek");
+  assert.equal(pickAwayBehavior(() => 0.9, 15), "edge-sleep");
+  assert.equal(pickAwayBehavior(() => 0.65, 23), "edge-sleep");
+
+  let fakeNow = new Date("2026-11-23T15:00:00").getTime();
+  const area = { x: 0, y: 0, width: 1200, height: 800 };
+
+  // Edge-tuck -> user returns -> edge-peek (3.2s) -> home.
+  const peekPatrol = new AwayPatrolController({ now: () => fakeNow });
+  const tucked = peekPatrol.startVisiblePatrol({
+    area,
+    size: 220,
+    homeAnchor: { visualX: 950, y: 200, dockSide: "", facing: "right" },
+    behavior: "edge-peek",
+  });
+  assert.equal(tucked.phase, "edge-tuck");
+  assert.equal(tucked.edgeSide, "right");
+  assert.equal(tucked.visualX, 980);
+  assert.equal(tucked.facing, "right");
+  assert.equal(tucked.action.edgeMode, "tucked");
+  assert.equal(peekPatrol.needsStepTimer(), false);
+
+  const peeking = peekPatrol.onUserReturned({ area, size: 220 });
+  assert.equal(peeking.phase, "edge-peek");
+  assert.equal(peeking.action.edgeMode, "peek");
+  assert.equal(peekPatrol.needsStepTimer(), true);
+  assert.equal(peekPatrol.tick().waiting, true);
+  fakeNow += 3300;
+  const donePeek = peekPatrol.tick();
+  assert.equal(donePeek.arrivedHome, true);
+  assert.equal(peekPatrol.isActive(), false);
+
+  // Hidden away return -> edge-sleep-reveal -> edge-wake -> home.
+  const sleepPatrol = new AwayPatrolController({ now: () => fakeNow });
+  assert.equal(sleepPatrol.markHiddenAwayReady({ visualX: 30, y: 200, dockSide: "left", facing: "left" }), true);
+  const revealed = sleepPatrol.onUserReturned({ area, size: 220, behavior: "edge-sleep" });
+  assert.equal(revealed.phase, "edge-sleep-reveal");
+  assert.equal(revealed.edgeSide, "left");
+  assert.equal(revealed.visualX, 0);
+  assert.equal(revealed.facing, "left");
+  assert.equal(revealed.action.edgeMode, "sleep");
+  assert.equal(revealed.action.actionId, EDGE_SLEEP_ACTION_ID);
+
+  fakeNow += 3200;
+  const waking = sleepPatrol.tick();
+  assert.equal(waking.phase, "edge-wake");
+  assert.equal(waking.action.edgeMode, "");
+  assert.equal(waking.action.actionId, EDGE_WAKE_ACTION_ID);
+
+  fakeNow += 2300;
+  const wokeDone = sleepPatrol.tick();
+  assert.equal(wokeDone.arrivedHome, true);
+  assert.equal(sleepPatrol.isActive(), false);
+
+  // 6-period greeting mapping
+  assert.equal(IdlePolicy.greetingPoolForHour(2), "greetDawn");
+  assert.equal(IdlePolicy.greetingPoolForHour(8), "greetMorning");
+  assert.equal(IdlePolicy.greetingPoolForHour(12), "greetNoon");
+  assert.equal(IdlePolicy.greetingPoolForHour(16), "greetAfternoon");
+  assert.equal(IdlePolicy.greetingPoolForHour(20), "greetEvening");
+  assert.equal(IdlePolicy.greetingPoolForHour(23), "greetNight");
+  assert.equal(WorkActivity.workKindLinePool("compact"), "workCompact");
+  assert.equal(WorkActivity.workKindLinePool("delegate"), "workDelegate");
+
+  // TranscriptAdapter detects live <CONTEXT_SUMMARY> and >45% token drop while ignoring historical lines.
+  const dir = tmpDir();
+  const logFile = path.join(dir, "transcript_full.jsonl");
+  fs.writeFileSync(
+    logFile,
+    [
+      JSON.stringify({ step_index: 1, type: "USER_INPUT", content: "<CONTEXT_SUMMARY>old summary</CONTEXT_SUMMARY>" }),
+      JSON.stringify({ step_index: 2, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 45000, cache_read_tokens: 15000, output_tokens: 200 }),
+    ].join("\n") + "\n",
+    "utf8"
+  );
+  const adapter = new TranscriptAdapter({ filePath: logFile });
+  const liveCompacts = [];
+  adapter.on("toolActivity", (ev) => {
+    if (ev.workKind === "compact" && !ev.historical) liveCompacts.push(ev);
+  });
+  adapter.scan();
+  assert.equal(liveCompacts.length, 0);
+
+  // Append live token drop (60k -> 12k, 80% drop) and live <CONTEXT_SUMMARY>.
+  fs.appendFileSync(
+    logFile,
+    JSON.stringify({ step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", input_tokens: 8000, cache_read_tokens: 4000, output_tokens: 150 }) + "\n",
+    "utf8"
+  );
+  adapter.scan();
+  assert.equal(liveCompacts.length, 1);
+
+  fs.appendFileSync(
+    logFile,
+    JSON.stringify({ step_index: 4, type: "USER_INPUT", content: "<CONTEXT_SUMMARY>new summary</CONTEXT_SUMMARY><USER_REQUEST>继续</USER_REQUEST>" }) + "\n",
+    "utf8"
+  );
+  adapter.scan();
+  assert.equal(liveCompacts.length, 2);
+});
+
+test("v1.7 P4: idle activity broadcast classification, default local-only mode, 20% budget reserve, safe token floor & cooldowns", async () => {
+  const IdlePolicy = require("../src/renderer/idle-policy.js");
+  const { CharacterPack } = require("../src/domain/character-pack.cjs");
+  const { AISentinel } = require("../src/domain/ai-sentinel.cjs");
+  const { AICompanion } = require("../src/domain/ai-companion.cjs");
+  const { generatePetReply } = require("../src/adapters/ai-provider.cjs");
+  const dlg = require("../assets/dialogue/zh-CN.json").lines;
+  const pack = new CharacterPack();
+
+  // Default setting is local-only (zero unexpected API burn) and validates off/local/ai.
+  const sm = new SettingsManager(path.join(tmpDir(), "p4-settings.json"));
+  assert.equal(sm.get("idleBroadcastMode"), "local");
+  sm.update({ idleBroadcastMode: "ai" });
+  assert.equal(sm.get("idleBroadcastMode"), "ai");
+  sm.update({ idleBroadcastMode: "invalid-mode" });
+  assert.equal(sm.get("idleBroadcastMode"), "local");
+
+  // Verify broadcast categories & dialogue pools.
+  const meal = IdlePolicy.classifyIdleBroadcast("吃午餐", "吃喝");
+  assert.equal(meal?.group, "mealtime");
+  assert.equal(meal?.carePreset, "mealtime");
+  assert.equal(meal?.needsTime, true);
+  assert.equal(IdlePolicy.classifyIdleBroadcast("晨间刷牙", "日常起居")?.group, "morningRoutine");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("哈欠连天", "日常起居")?.carePreset, "sleepy");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("吃大闸蟹", "吃喝")?.group, "seasonal");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("吃Token", "吃喝")?.group, "snack");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("下五子棋", "玩耍")?.group, "play");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("小提琴演奏", "才艺表演")?.group, "talent");
+  assert.equal(IdlePolicy.classifyIdleBroadcast("待机呼吸休闲", "待机"), null);
+
+  for (const key of ["morningRoutine", "sleepyRoutine", "seasonal", "snack", "play", "careMealGo", "careStretchGo"]) {
+    assert(Array.isArray(dlg[key]) && dlg[key].length >= 2, `Missing P4 dialogue pool: ${key}`);
+  }
+  for (const id of ["晨间刷牙", "吃午餐", "哈欠连天", "超大伸懒腰", "吃大闸蟹", "吃Token", "下五子棋", "小提琴演奏"]) {
+    assert(pack.getAction(id), `Missing P4 action: ${id}`);
+  }
+
+  // Test lightweight AI gate: zero history, Flash-Lite preferred, safe maxOutputTokens >= 256, does NOT block task-complete cooldown, enforces 20% budget reserve & 45m/4h cooldown.
+  let fakeNow = new Date("2026-11-23T12:15:00").getTime();
+  const dir = tmpDir();
+  const sentinel = new AISentinel({
+    budgetPath: path.join(dir, "b.json"),
+    cooldownPath: path.join(dir, "c.json"),
+    now: () => fakeNow,
+  });
+  const capturedBodies = [];
+  const capturedUrls = [];
+  const companion = new AICompanion({
+    sentinel,
+    generateFn: async (opts) =>
+      generatePetReply({
+        ...opts,
+        apiKey: "AIzaFakeKey",
+        fetchFn: async (url, req) => {
+          capturedUrls.push(url);
+          capturedBodies.push(JSON.parse(req.body));
+          return {
+            ok: true,
+            json: async () => ({
+              candidates: [{ content: { parts: [{ text: "本喵都开炫午饭了，你也快去吃口热乎的！" }] } }],
+            }),
+          };
+        },
+      }),
+  });
+  companion.pushHistory("user", "之前聊的手动话题");
+  companion.pushHistory("assistant", "之前的手动回复");
+
+  const cfg = {
+    aiEnabled: true,
+    aiProvider: "gemini-ai-studio",
+    aiModel: "gemini-4-hydrogen",
+    aiApiKey: "AIzaFakeKey",
+    aiAutoFallback: true,
+    aiProactiveOn: true,
+    idleBroadcastMode: "ai",
+    aiDailyMaxCalls: 10,
+  };
+  const r1 = await companion.runIdleActivity({ settings: cfg, actionId: "吃午餐", category: "吃喝", group: "mealtime", needsTime: true });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.reply.lightweight, true);
+  assert(capturedUrls[0].includes("gemini-3.5-flash-lite"));
+  assert.equal(capturedBodies[0].contents.length, 1); // Zero history!
+  assert(capturedBodies[0].generationConfig.maxOutputTokens >= 256); // Safe against thinking truncation!
+  assert.equal(companion.history.length, 2); // Did not pollute manual chat history!
+  assert.equal(sentinel.lastCallAt, 0); // Did not overwrite proactive lastCallAt!
+
+  // Immediate second idle activity blocked by 45m global cooldown.
+  const rBlockedGlobal = await companion.runIdleActivity({ settings: cfg, actionId: "吃西瓜", category: "吃喝", group: "seasonal", needsTime: false });
+  assert.equal(rBlockedGlobal.ok, false);
+  assert.equal(rBlockedGlobal.reason, "idle-global-cooldown");
+
+  // After 50 minutes, same action still blocked by 4h per-action cooldown, while a different action succeeds.
+  fakeNow += 50 * 60000;
+  const rBlockedAction = await companion.runIdleActivity({ settings: cfg, actionId: "吃午餐", category: "吃喝", group: "mealtime", needsTime: true });
+  assert.equal(rBlockedAction.reason, "idle-action-cooldown");
+
+  const r2 = await companion.runIdleActivity({ settings: cfg, actionId: "吃西瓜", category: "吃喝", group: "seasonal", needsTime: false });
+  assert.equal(r2.ok, true);
+
+  // When remaining quota hits <= 20% (2 remaining of 10), idle activity yields to budget reserve.
+  fakeNow += 50 * 60000;
+  sentinel.budget.callsUsed = 8;
+  const rReserve = await companion.runIdleActivity({ settings: cfg, actionId: "小提琴演奏", category: "才艺表演", group: "talent", needsTime: false });
+  assert.equal(rReserve.ok, false);
+  assert.equal(rReserve.reason, "budget-reserve");
+});

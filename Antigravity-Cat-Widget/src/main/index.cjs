@@ -12,7 +12,8 @@ const { CharacterPack } = require("../domain/character-pack.cjs");
 const { TaskNoticePolicy } = require("../domain/task-notice-policy.cjs");
 const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
-const { AISentinel, AwayTracker } = require("../domain/ai-sentinel.cjs");
+const { AISentinel, AwayTracker, sanitizeMoodSnapshot, tryLocalFastReply } = require("../domain/ai-sentinel.cjs");
+const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
 const { AIMemoryStore, CareMonitor } = require("../domain/ai-memory.cjs");
 const { AlarmManager, parseLocalAlarmIntent } = require("../domain/alarm-manager.cjs");
 const { AwayPatrolController, STEP_INTERVAL_MS } = require("../domain/away-patrol.cjs");
@@ -133,6 +134,7 @@ if (!app.requestSingleInstanceLock()) {
       ledger: ledger.getSnapshot(),
       source,
       presets: audio.getPresetList(),
+      personaPresets: PERSONA_PRESETS,
     };
   };
 
@@ -280,6 +282,9 @@ if (!app.requestSingleInstanceLock()) {
         homeAnchor: curAnchor,
       });
       if (started) {
+        if (Number.isFinite(started.visualX)) {
+          applyPatrolVisualPosition(started.visualX, curAnchor.y, curAnchor.area, started.facing);
+        }
         publish();
         ensurePatrolStepTimer();
       }
@@ -380,7 +385,7 @@ if (!app.requestSingleInstanceLock()) {
             hostWindowOnly: settings.get("hostWindowOnly"),
             awayReturn: returned,
           });
-          if (patrol.isActive() && ["wandering", "mischief"].includes(patrol.phase)) {
+          if (patrol.isActive() && ["wandering", "mischief", "edge-tuck", "edge-sleep"].includes(patrol.phase)) {
             const retPatrol = patrol.onUserReturned({
               area: hostArea || patrol.homeAnchor?.area,
               size: displayScale || settings.get("scale"),
@@ -526,6 +531,9 @@ if (!app.requestSingleInstanceLock()) {
         ensurePatrolStepTimer();
       }
     } else if (patrol.isActive() && patrol.currentVisualX !== null) {
+      if (patrol.isEdgePhase()) {
+        patrol.syncEdgeToArea(hostArea, displayScale);
+      }
       effectivePlacement = {
         scale: displayScale,
         ...characterPlacement(hostArea, displayScale, bounds(displayScale), patrol.currentVisualX, placement.bounds.y),
@@ -951,11 +959,31 @@ if (!app.requestSingleInstanceLock()) {
     }
 
     const s = settings.getAll();
+    const moodSnapshot = sanitizeMoodSnapshot(payload?.moodSnapshot);
+    const localCallMe = memoryStore.getSnapshot()?.profile?.callMe || "";
+    const runLocalFallback = (modelTag) => {
+      const fast = tryLocalFastReply(question, {
+        now: Date.now(),
+        lowestQuota: getLowestQuota(),
+        quotaWindows: quotaAdapter.snapshot,
+        moodSnapshot,
+        callMe: localCallMe,
+      });
+      if (!fast) return null;
+      return {
+        ok: true,
+        local: true,
+        reply: { ...fast, model: modelTag, at: Date.now() },
+      };
+    };
+
     if (!s.aiEnabled) {
+      const fastRes = runLocalFallback("本地快响 · 0 Token");
+      if (fastRes) return fastRes;
       return {
         ok: false,
         reason: "disabled",
-        error: "AI 伴侣尚未启用（不过本地闹钟已可直接用，例如输入“20分钟后提醒我喝水”~）",
+        error: "AI 伴侣尚未启用（不过本地闹钟、查时间/额度与摸头快响都可直接用，例如输入“20分钟后提醒我喝水”或“摸摸头”~）",
       };
     }
 
@@ -965,7 +993,15 @@ if (!app.requestSingleInstanceLock()) {
       userQuestion: question || "现在怎么样？",
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
+      moodSnapshot,
     });
+    if (!res?.ok && res?.reason === "daily-budget-exhausted") {
+      const fastRes = runLocalFallback("本地快响 · 今日 AI 额度已用完");
+      if (fastRes) {
+        publish();
+        return fastRes;
+      }
+    }
     publish();
     return res;
   });
@@ -983,6 +1019,25 @@ if (!app.requestSingleInstanceLock()) {
       send("widget:ai-reply", { ...res.reply, sourceTitle: "✦ 星语 · 连通测试" });
     }
     publish();
+    return res;
+  });
+  ipcMain.handle("widget:idle-activity", async (e, payload) => {
+    if (!trusted(e)) return { ok: false, skipped: true, reason: "untrusted" };
+    if (drag || quickChatPinned || !win || win.isDestroyed() || !win.isVisible()) {
+      return { ok: false, skipped: true, reason: "busy-or-hidden" };
+    }
+    const s = settings.getAll();
+    if (!s.aiEnabled || s.idleBroadcastMode !== "ai") {
+      return { ok: false, skipped: true, reason: "local-only" };
+    }
+    const res = await companion.runIdleActivity({
+      settings: s,
+      actionId: typeof payload?.actionId === "string" ? payload.actionId.slice(0, 48) : "",
+      category: typeof payload?.category === "string" ? payload.category.slice(0, 24) : "",
+      group: typeof payload?.group === "string" ? payload.group.slice(0, 24) : "",
+      needsTime: Boolean(payload?.needsTime),
+    });
+    if (res?.ok) publish();
     return res;
   });
   ipcMain.handle("widget:ai-memory-clear", (e) => {
@@ -1144,6 +1199,7 @@ if (!app.requestSingleInstanceLock()) {
     if (action === "down") {
       clearPatrolTimers();
       clearInterval(dragTimer);
+      if (patrol.isEdgePhase()) restoreFromPatrol();
       win.setIgnoreMouseEvents(false);
       const start = point || screen.getCursorScreenPoint();
       const dim = bounds(displayScale || settings.get("scale"));
@@ -1223,7 +1279,22 @@ if (!app.requestSingleInstanceLock()) {
     if (syncVisibility() !== false) publish();
   });
 
-  adapter.on("toolActivity", () => {
+  let compactClearTimer = null;
+  adapter.on("toolActivity", (ev) => {
+    if (ev?.workKind === "compact" && !ev.historical) {
+      clearTimeout(compactClearTimer);
+      const compactStamp = adapter.lastActivity?.updatedAt;
+      compactClearTimer = setTimeout(() => {
+        compactClearTimer = null;
+        if (adapter.lastActivity?.workKind === "compact" && adapter.lastActivity.updatedAt === compactStamp) {
+          adapter.lastActivity = { workKind: "think", toolNames: [], updatedAt: Date.now() };
+          publish();
+        }
+      }, 9500);
+      compactClearTimer.unref?.();
+      publish();
+      return;
+    }
     if (sm.persistentState === "thinking") publish();
   });
 

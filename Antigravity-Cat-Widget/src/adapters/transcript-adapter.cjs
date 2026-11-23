@@ -26,6 +26,7 @@ class TranscriptAdapter extends EventEmitter {
     this.appDataDir = options.appDataDir || path.join(os.homedir(), ".gemini/antigravity");
     this.filePath = options.filePath || null;
     this.cursors = new Map();
+    this.sessionInputTokens = new Map();
     this.timer = null;
     this.pollMs = options.pollMs || 2000;
     this.lastActivity = {
@@ -119,6 +120,24 @@ class TranscriptAdapter extends EventEmitter {
               const historical = c.offset - c.pending.length <= c.baselineSize;
 
               if (s.type === "USER_INPUT" && typeof s.content === "string") {
+                const hasCompactSummary = /<CONTEXT_SUMMARY>/i.test(s.content);
+                if (hasCompactSummary && !historical) {
+                  this.lastActivity = {
+                    workKind: "compact",
+                    toolNames: ["context_compact"],
+                    updatedAt: Date.now(),
+                  };
+                  this.ephemeralContext.sessionId = sessionId;
+                  this.ephemeralContext.lastWorkKind = "compact";
+                  this.ephemeralContext.updatedAt = Date.now();
+                  this.emit("toolActivity", {
+                    sessionId,
+                    stepIndex: s.step_index,
+                    workKind: "compact",
+                    toolNames: ["context_compact"],
+                    historical: false,
+                  });
+                }
                 const topic = sanitizeBriefText(s.content, 120);
                 if (topic) {
                   this.ephemeralContext.sessionId = sessionId;
@@ -161,22 +180,40 @@ class TranscriptAdapter extends EventEmitter {
               c.seen.set(s.step_index, signature);
               if (c.seen.size > 10000) c.seen.delete(c.seen.keys().next().value);
 
-              const workKind = classifyWorkKind(toolNames);
-              if (toolNames.length > 0) {
+              const totalInputTokens =
+                (Number.isFinite(s.input_tokens) ? s.input_tokens : 0) +
+                (Number.isFinite(s.cache_read_tokens) ? s.cache_read_tokens : 0);
+              const prevSessionTokens = this.sessionInputTokens.get(sessionId);
+              const detectedTokenCompact =
+                !historical &&
+                totalInputTokens > 0 &&
+                Number.isFinite(prevSessionTokens) &&
+                prevSessionTokens >= 30000 &&
+                totalInputTokens <= prevSessionTokens * 0.55;
+              if (totalInputTokens > 0) {
+                this.sessionInputTokens.set(sessionId, totalInputTokens);
+                if (this.sessionInputTokens.size > 64) {
+                  this.sessionInputTokens.delete(this.sessionInputTokens.keys().next().value);
+                }
+              }
+
+              const workKind = detectedTokenCompact ? "compact" : classifyWorkKind(toolNames);
+              if (detectedTokenCompact || toolNames.length > 0) {
+                const activeTools = detectedTokenCompact ? ["context_compact", ...toolNames].slice(0, 6) : toolNames.slice(0, 6);
                 this.lastActivity = {
                   workKind,
-                  toolNames: toolNames.slice(0, 6),
+                  toolNames: activeTools,
                   updatedAt: Date.now(),
                 };
                 this.ephemeralContext.sessionId = sessionId;
                 this.ephemeralContext.lastWorkKind = workKind;
-                this.ephemeralContext.recentTools = toolNames.slice(0, 6);
+                this.ephemeralContext.recentTools = activeTools;
                 this.ephemeralContext.updatedAt = Date.now();
                 this.emit("toolActivity", {
                   sessionId,
                   stepIndex: s.step_index,
                   workKind,
-                  toolNames: toolNames.slice(0, 6),
+                  toolNames: activeTools,
                   historical,
                 });
                 if (!historical && isWaitingForUserTool(toolNames)) {

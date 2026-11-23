@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.7.0 · AI 人设预设与情绪记忆闭环、离开联动贴边偷看/打盹、`compact` 压缩工作态与小活动实况播报 / 2026-11-23
+
+- **AI 人设与情绪闭环（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[personality.js](Antigravity-Cat-Widget/src/renderer/personality.js)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：
+  - 扩充默认 `DEFAULT_PERSONA` 星空猫耳/呆毛/猫尾与猫化互动锚点，并在设置页「AI 伴侣设定」文本框上方新增 4 档一键人设芯片（`星语傲娇（默认）` / `温柔学姐陪伴` / `元气打气搭档` / `极简高效助手`）。
+  - 打通 `InteractionMood.getSnapshot()` → `buildCompactContext()` 双向情绪记忆：仅在闹别扭、刚被摸头哄好/顺毛或高亲密度（`≥ 75`）时按需注入极短心情信号，中性状态零污染。
+  - 新增纯本地 0 Token 保底快响（`tryLocalFastReply`）：未开启 AI 或当日调用额度耗尽时，快聊输入「摸摸头 / 早午晚安 / 现在几点 / 额度还剩多少 / 好感度」仍可即时互动并联动动画与好感度。
+- **离开联动贴边半藏偷看/打盹 ＋ `compact` 压缩态与 6 时段问候（[away-patrol.cjs](Antigravity-Cat-Widget/src/domain/away-patrol.cjs)、[transcript-adapter.cjs](Antigravity-Cat-Widget/src/adapters/transcript-adapter.cjs)、[work-activity.js](Antigravity-Cat-Widget/src/renderer/work-activity.js)、[idle-policy.js](Antigravity-Cat-Widget/src/renderer/idle-policy.js)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 将贴边半藏（`24%`）、悬停/切回探头偷看（`8%` + `±3°` 与纯 CSS 轻标签）及贴边蜷缩打盹（`原地小憩沉眠` + 飘浮 `Zzz`）融入离开 Antigravity `6–10` 分钟的多分支行为池（同时兼容静置停靠入睡），切回后平滑探头或睡醒回正，并严格保持 `.agy-face` 现有朝向翻转与点击 Q 弹曲线不受干扰。
+  - `TranscriptAdapter` 新增实时 `<CONTEXT_SUMMARY>` 及单会话 `input_tokens + cache_read_tokens` 骤降 `>45%`（前置 `≥30k`）识别，触发 `compact` 压缩态（映射 `原地重力下蹲压缩` / `工作状态-清点归档`）；强化 `delegate` 子代理动作池（加入 `星星精灵现世`），并在 [zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json) 补充细分工作短句与 6 时段问候池。
+- **定时 / 时令小活动实况轻播报（[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[idle-policy.js](Antigravity-Cat-Widget/src/renderer/idle-policy.js)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 设置页新增 `idleBroadcastMode`（默认 **`仅本地台词 · 0 消耗`**，可选 `轻 AI 动态实况` 或 `关闭`）；覆盖晨间起居、饭点、犯困伸懒腰、时令节气、偷嘴与才艺/玩耍 7 类已核验活动，在主气泡收起且无干扰时以非抢焦轻浮层播报，饭点与犯困活动联动 0 Token 快选按钮与本地闹钟。
+  - 独立低耗通道 `runIdleActivity` 零历史、不污染手动对话记忆、不占用主主动冷却 `lastCallAt`，优先选用 `MINIMAL` 档轻量 Flash-Lite 并守住 `maxOutputTokens ≥ 256`（`LOW` 档 `≥ 512`）防思考截断，配合 `45m` 全局 / `4h` 单活动冷却与 `20%` 每日配额保留线，超限或失败无缝降级本地词库。
+- **测试与验收**：单元测试扩充至 **83 项**全绿，并通过 Electron 端到端运行时校验 `npm run verify:runtime`。
+
 ## 1.6.1 · 点击响应零卡顿优化与原版 Q 弹回弹手感修复 / 2026-11-23
 
 - **消除首次与连续点击卡顿（[sprite-player.js](Antigravity-Cat-Widget/src/renderer/sprite-player.js)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：

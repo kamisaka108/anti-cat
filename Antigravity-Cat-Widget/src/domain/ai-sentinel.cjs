@@ -99,10 +99,12 @@ class AISentinel {
     };
   }
 
-  recordCall() {
+  recordCall({ updateGlobalCooldown = true } = {}) {
     const b = this.ensureToday();
     b.callsUsed += 1;
-    this.lastCallAt = this.now();
+    if (updateGlobalCooldown) {
+      this.lastCallAt = this.now();
+    }
     this.saveBudget();
     this.saveState();
     return { ...b };
@@ -209,6 +211,61 @@ class AISentinel {
     this.lastEventAt.set(eventKind, this.now());
     this.saveState();
   }
+
+  evaluateIdleActivity({ settings = {}, actionId = "", busy = false } = {}) {
+    if (!settings.aiEnabled || settings.idleBroadcastMode !== "ai" || settings.aiProactiveOn === false) {
+      return { trigger: false, reason: "disabled" };
+    }
+    if (!actionId) return { trigger: false, reason: "missing-action" };
+    if (busy) return { trigger: false, reason: "busy" };
+
+    const nowMs = this.now();
+    const hour = new Date(nowMs).getHours();
+    if (isWithinQuietHours(hour, settings.aiQuietStartHour, settings.aiQuietEndHour)) {
+      return { trigger: false, reason: "quiet-hours" };
+    }
+    if (this.backoffUntil > nowMs) {
+      return { trigger: false, reason: "rate-limit-backoff", retryAt: this.backoffUntil };
+    }
+
+    const dailyMax = typeof settings.aiDailyMaxCalls === "number" ? settings.aiDailyMaxCalls : 40;
+    const stats = this.getStats(dailyMax);
+    const reserveFloor = Math.max(1, Math.floor(dailyMax * 0.2));
+    if (stats.remaining <= reserveFloor) {
+      return { trigger: false, reason: "budget-reserve", stats };
+    }
+
+    const globalIdleGapMs = 45 * 60000;
+    const prevGlobalAt = this.lastEventAt.get("idle-activity") || 0;
+    if (prevGlobalAt > 0 && nowMs - prevGlobalAt < globalIdleGapMs) {
+      return { trigger: false, reason: "idle-global-cooldown" };
+    }
+
+    const perActionGapMs = 4 * 3600000;
+    const prevActionAt = this.lastEventAt.get(`idle-act:${actionId}`) || 0;
+    if (prevActionAt > 0 && nowMs - prevActionAt < perActionGapMs) {
+      return { trigger: false, reason: "idle-action-cooldown" };
+    }
+
+    return { trigger: true, stats };
+  }
+
+  markIdleActivity(actionId) {
+    const nowMs = this.now();
+    this.lastEventAt.set("idle-activity", nowMs);
+    if (actionId) {
+      this.lastEventAt.set(`idle-act:${actionId}`, nowMs);
+      // Trim stale idle-act keys if map grows large.
+      const actKeys = [...this.lastEventAt.keys()].filter((k) => k.startsWith("idle-act:"));
+      if (actKeys.length > 48) {
+        actKeys
+          .sort((a, b) => (this.lastEventAt.get(a) || 0) - (this.lastEventAt.get(b) || 0))
+          .slice(0, actKeys.length - 36)
+          .forEach((k) => this.lastEventAt.delete(k));
+      }
+    }
+    this.saveState();
+  }
 }
 
 const TIME_INTENT_RE =
@@ -241,6 +298,199 @@ function detectManualIntents(userQuestion = "") {
   };
 }
 
+function sanitizeMoodSnapshot(moodSnapshot) {
+  if (!moodSnapshot || typeof moodSnapshot !== "object") return null;
+  const affection = Number.isFinite(Number(moodSnapshot.affection))
+    ? Math.max(0, Math.min(100, Math.round(Number(moodSnapshot.affection))))
+    : null;
+  const annoyance = Number.isFinite(Number(moodSnapshot.annoyance))
+    ? Math.max(0, Math.min(10, Math.round(Number(moodSnapshot.annoyance))))
+    : 0;
+  return {
+    affection,
+    annoyance,
+    sulking: Boolean(moodSnapshot.sulking),
+    recentlySoothed: Boolean(moodSnapshot.recentlySoothed),
+    recentlyPatted: Boolean(moodSnapshot.recentlyPatted),
+  };
+}
+
+function formatMoodContextParts(moodSnapshot) {
+  const m = sanitizeMoodSnapshot(moodSnapshot);
+  if (!m) return [];
+  const out = [];
+  if (m.sulking) {
+    out.push("当前心情=正在闹别扭(刚被连戳惹毛，语气可带点嘴硬记仇，被哄会软化)");
+  } else if (m.recentlySoothed) {
+    out.push("当前心情=刚被摸头哄好(有点害羞但嘴硬)");
+  } else if (m.recentlyPatted) {
+    out.push("当前心情=刚被摸头顺毛(心情偏愉悦、暗爽但嘴硬)");
+  }
+  if (m.affection !== null && m.affection >= 75) {
+    out.push("亲密度=偏高(自然更护短、偶尔撒娇)");
+  }
+  return out;
+}
+
+function tryLocalFastReply(
+  userQuestion = "",
+  { now = Date.now(), lowestQuota = null, quotaWindows = null, moodSnapshot = null, callMe = "" } = {}
+) {
+  const q = String(userQuestion || "").trim();
+  if (!q || q.length > 48) return null;
+  const mood = sanitizeMoodSnapshot(moodSnapshot);
+  const namePrefix = callMe ? `${callMe}，` : "";
+  const d = now instanceof Date ? now : new Date(Number.isFinite(now) ? now : Date.now());
+  const hour = d.getHours();
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+
+  if (/(?:摸摸?头|揉揉?头|顺毛|rua|蹭蹭|贴贴|抱抱|好乖|夸夸|摸耳朵)/i.test(q)) {
+    if (mood?.sulking) {
+      return {
+        text: `哼…看在${namePrefix ? namePrefix : ""}你主动顺毛的份上，本喵勉强原谅你一次啦~ 下不为例哦！`,
+        mood: "shy",
+        cues: [{ charOffset: 0, act: "shy" }],
+        localEffect: "pat",
+        localFastReply: true,
+      };
+    }
+    return {
+      text: `${namePrefix}呼噜呼噜…才、才不是因为被你摸舒服了呢！只准再摸一下下哦~`,
+      mood: "proud",
+      cues: [{ charOffset: 0, act: "happy" }],
+      localEffect: "pat",
+      localFastReply: true,
+    };
+  }
+
+  if (/^(?:早安|早上好|午安|中午好|下午好|晚上好|晚安|你好|哈喽|嗨|在吗|在不在|hi|hello)[!！~～?？。.\s]*$/i.test(q)) {
+    if (/晚安/.test(q)) {
+      return {
+        text: `${namePrefix}晚安喵~ 快钻被窝好好睡一觉，本喵帮你守好桌面！`,
+        mood: "shy",
+        cues: [{ charOffset: 0, act: "sleepy" }],
+        localFastReply: true,
+      };
+    }
+    if (/早安|早上好/.test(q) || (hour >= 5 && hour < 11 && !/午|晚|下午/.test(q))) {
+      return {
+        text: `${namePrefix}早安喵！本喵已经元气满格待命了，今天也要记得吃早饭哦~`,
+        mood: "proud",
+        cues: [{ charOffset: 0, act: "cheer" }],
+        localFastReply: true,
+      };
+    }
+    if (/午安|中午好/.test(q)) {
+      return {
+        text: `${namePrefix}午安~ 吃完热乎午饭记得眯一小会儿，本喵不吵你！`,
+        mood: "proud",
+        cues: [{ charOffset: 0, act: "happy" }],
+        localFastReply: true,
+      };
+    }
+    if (/下午好/.test(q)) {
+      return {
+        text: `${namePrefix}下午好喵！犯困的话就喝口水伸个懒腰，本喵陪你撑过下午场~`,
+        mood: "proud",
+        cues: [{ charOffset: 0, act: "cheer" }],
+        localFastReply: true,
+      };
+    }
+    if (/晚上好/.test(q)) {
+      return {
+        text: `${namePrefix}晚上好呀~ 忙完手头这一段就早点歇着，别熬太晚啦！`,
+        mood: "proud",
+        cues: [{ charOffset: 0, act: "happy" }],
+        localFastReply: true,
+      };
+    }
+    return {
+      text: `${namePrefix}本喵一直都在呢！需要查额度、设本地闹钟或者摸摸头随时喊我~`,
+      mood: "proud",
+      cues: [{ charOffset: 0, act: "happy" }],
+      localFastReply: true,
+    };
+  }
+
+  if (/(?:现在几点|几点了|几点钟|报个?时|今天几号|星期几|周几)/.test(q)) {
+    const clock = formatLocalClock(d);
+    const dateLabel = `${d.getMonth() + 1}月${d.getDate()}日 周${weekdays[d.getDay()]}`;
+    const tail = hour >= 23 || hour < 5 ? "已经很晚啦，早点去睡喵！" : "记得偶尔抬头歇歇眼睛哦~";
+    return {
+      text: `现在是 ${dateLabel} ${clock}，${tail}`,
+      mood: hour >= 23 || hour < 5 ? "worry" : "thinking",
+      cues: [{ charOffset: 0, act: hour >= 23 || hour < 5 ? "sleepy" : "think" }],
+      localFastReply: true,
+    };
+  }
+
+  if (/(?:额度|配额|用量|余额|quota|还剩多少)/i.test(q)) {
+    const qWin = quotaWindows || {};
+    const fmt = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)}%` : null);
+    const pieces = [];
+    if (fmt(qWin.fiveHour)) pieces.push(`H2 5h ${fmt(qWin.fiveHour)}`);
+    if (fmt(qWin.weekly)) pieces.push(`周 ${fmt(qWin.weekly)}`);
+    if (fmt(qWin.argonWeekly)) pieces.push(`Argon ${fmt(qWin.argonWeekly)}`);
+    if (pieces.length || (typeof lowestQuota === "number" && Number.isFinite(lowestQuota))) {
+      const low = typeof lowestQuota === "number" && Number.isFinite(lowestQuota) ? Math.round(lowestQuota) : null;
+      const summary = pieces.length ? pieces.join(" · ") : `最低约 ${low}%`;
+      const warn = low !== null && low <= 25;
+      return {
+        text: warn
+          ? `当前额度有点吃紧（${summary}），省着点用，才不是怕你不够呢！`
+          : `本喵刚帮你看了一眼：${summary}，还挺充裕的，放心写吧~`,
+        mood: warn ? "worry" : "proud",
+        cues: [{ charOffset: 0, act: warn ? "worry" : "proud" }],
+        localFastReply: true,
+      };
+    }
+    return {
+      text: "宿主额度还在后台同步中，点一下本喵就能直接看额度页状态啦~",
+      mood: "thinking",
+      cues: [{ charOffset: 0, act: "think" }],
+      localFastReply: true,
+    };
+  }
+
+  if (/(?:你是谁|自我介绍|长什么样|好感度|心情怎么样|开心吗)/.test(q)) {
+    if (/好感度|心情|开心/.test(q) && mood) {
+      const status = mood.sulking
+        ? "正在气鼓鼓闹别扭（快摸头哄我！）"
+        : mood.affection >= 75
+          ? "超喜欢黏在你旁边~"
+          : "状态元气满满！";
+      const score = mood.affection !== null ? `好感度 ${mood.affection}/100，` : "";
+      return {
+        text: `哼，问这个干嘛？${score}本喵现在${status}`,
+        mood: mood.sulking ? "worry" : "shy",
+        cues: [{ charOffset: 0, act: mood.sulking ? "angry" : "shy" }],
+        localFastReply: true,
+      };
+    }
+    return {
+      text: "本喵是“星语”，守在你 IDE 旁的星空紫耳猫娘！可查额度、设纯本地闹钟，开 AI 后还能陪你聊代码~",
+      mood: "proud",
+      cues: [{ charOffset: 0, act: "proud" }],
+      localFastReply: true,
+    };
+  }
+
+  return null;
+}
+
+function buildIdleActivityPrompt({ actionId = "", category = "", group = "", needsTime = false, now = null } = {}) {
+  const cleanAction = String(actionId || "").trim().slice(0, 32);
+  const cleanCat = String(category || group || "").trim().slice(0, 20);
+  const parts = [`正在做=${cleanAction}${cleanCat ? `(${cleanCat})` : ""}`];
+  if (needsTime) {
+    parts.push(`本地时间=${formatLocalClock(now)}`);
+    parts.push("用1句不超过32字的口吻说说你在干嘛并顺带提醒主人");
+  } else {
+    parts.push("用1句不超过32字的口吻轻松分享你在干嘛");
+  }
+  return parts.join(" | ");
+}
+
 function buildCompactContext({
   trigger = "manual",
   userQuestion = "",
@@ -249,10 +499,12 @@ function buildCompactContext({
   lowestQuota = null,
   awayInfo = null,
   careInfo = null,
+  moodSnapshot = null,
   memoryDigest = "",
   now = null,
 } = {}) {
   const cleanQ = typeof userQuestion === "string" ? userQuestion.trim().slice(0, 260) : "";
+  const moodParts = formatMoodContextParts(moodSnapshot);
 
   if (trigger === "manual") {
     const { wantsTime, wantsWork, wantsQuota } = detectManualIntents(cleanQ);
@@ -260,6 +512,7 @@ function buildCompactContext({
     if (wantsTime || isLateNightClock(now)) {
       refParts.push(`本地时间=${formatLocalClock(now)}`);
     }
+    if (moodParts.length) refParts.push(...moodParts);
     if (memoryDigest) refParts.push(`陪伴记忆=${memoryDigest}`);
     if (wantsWork) {
       if (contextSummary.userTopic) refParts.push(`主人IDE任务=${contextSummary.userTopic}`);
@@ -288,6 +541,7 @@ function buildCompactContext({
     const clockLabel = (trigger === "late-night-care" && careInfo?.timeLabel) || formatLocalClock(now);
     parts.push(`本地时间=${clockLabel}`);
   }
+  if (moodParts.length) parts.push(...moodParts);
   if (trigger === "late-night-care" && careInfo) {
     parts.push(`关怀场景=深夜熬夜(${careInfo.timeLabel || "深夜"}, 连续记录=${careInfo.lateNightDays || 1}晚)`);
   } else if (trigger === "work-break-care" && careInfo) {
@@ -390,7 +644,11 @@ module.exports = {
   AISentinel,
   AwayTracker,
   buildCompactContext,
+  buildIdleActivityPrompt,
   detectManualIntents,
+  sanitizeMoodSnapshot,
+  formatMoodContextParts,
+  tryLocalFastReply,
   localDateKey,
   isWithinQuietHours,
   normalizeModelId,
