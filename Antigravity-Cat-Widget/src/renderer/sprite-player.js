@@ -205,6 +205,10 @@
       return this.loadSheet(action).catch(() => null);
     }
 
+    isCached(actionId) {
+      return this.cache.get(actionId)?.status === "ready";
+    }
+
     async play(
       actionId,
       {
@@ -215,6 +219,7 @@
         initialFrame = null,
         allowIntro = false,
         endFrame = null,
+        onStart = null,
         onComplete = null,
       } = {}
     ) {
@@ -271,6 +276,7 @@
         this.canvas.dataset.action = action.id;
         this.canvas.dataset.ready = "true";
         this.drawCurrentFrame();
+        onStart?.(action);
         this.onReady?.(action);
 
         if (this.reducedMotion) {
@@ -294,8 +300,8 @@
       return run;
     }
 
-    playOnce(actionId, onComplete = null, { endFrame = null } = {}) {
-      return this.play(actionId, { loop: false, reset: true, endFrame, onComplete });
+    playOnce(actionId, onComplete = null, { endFrame = null, onStart = null } = {}) {
+      return this.play(actionId, { loop: false, reset: true, endFrame, onStart, onComplete });
     }
 
     drawCurrentFrame() {

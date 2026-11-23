@@ -617,6 +617,13 @@ if (!app.requestSingleInstanceLock()) {
     ];
     const oldScale = settings.get("scale");
     const oldHostOnly = settings.get("hostWindowOnly");
+    const oldHotkey = settings.get("aiQuickChatHotkey");
+    const oldMenuSig = [
+      settings.get("hostWindowOnly"),
+      settings.get("bubbleOn"),
+      settings.get("alwaysOnTop"),
+      settings.get("clickThrough"),
+    ].join("|");
     if (!oldHostOnly && partial?.hostWindowOnly === true && win) {
       const pos = win.getBounds();
       settings.update({ x: pos.x, y: pos.y });
@@ -645,12 +652,22 @@ if (!app.requestSingleInstanceLock()) {
       syncVisibility();
     }
 
-    registerQuickChatHotkey();
+    if (settings.get("aiQuickChatHotkey") !== oldHotkey) {
+      registerQuickChatHotkey();
+    }
     audio.setEnabled(settings.get("sound"));
     audio.setVolume(settings.get("volume"));
     audio.setPreset(settings.get("soundSet"));
     publish();
-    updateMenu();
+    const nextMenuSig = [
+      settings.get("hostWindowOnly"),
+      settings.get("bubbleOn"),
+      settings.get("alwaysOnTop"),
+      settings.get("clickThrough"),
+    ].join("|");
+    if (nextMenuSig !== oldMenuSig) {
+      updateMenu();
+    }
     return snapshot();
   }
 

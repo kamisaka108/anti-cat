@@ -1,5 +1,15 @@
 # 更新记录
 
+## 1.6.1 · 点击响应零卡顿优化与原版 Q 弹回弹手感修复 / 2026-11-23
+
+- **消除首次与连续点击卡顿（[sprite-player.js](Antigravity-Cat-Widget/src/renderer/sprite-player.js)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：
+  - `showQuota()` 在气泡已开启且处于额度页时跳过冗余 `api.save()`；主进程 `apply()` 仅在热键或托盘状态实际变化时重建热键与百项动作菜单，彻底消除点击触发同步写盘与托盘重建的掉帧。
+  - 鼠标悬停（`pointerenter`）改为预解码下一次点击回应动作（`stagedClickAction`），将 110MB 拖拽精灵表延后至按下超过 `110ms` 或移动超过 `2px` 时预加载。
+  - `SpritePlayer` 新增 `isCached()` 与 `onStart` 帧零回调，确保语音 `.m4a` 与动作首帧严格同步；按压/松手 SFX 音频 URL 预缓存零延迟播放，原地静止点击不再阻塞等待主进程 IPC 往返。
+- **恢复原版 Q 弹按压回弹手感（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：
+  - 保留纯净 `1.08 .86 → 1.0`（`cubic-bezier(.2,.8,.3,1.4)`）弹性回弹曲线，新增 `55ms` 最短按压视觉保持，避免快速轻点时肉眼错过下压形变。
+- **测试与验收**：单元测试 `npm test`（80 项）与 Electron 运行时端到端检查 `npm run verify:runtime` 全绿。
+
 ## 1.6.0 · 透明陪伴记忆 v2、全局快聊热键与纯本地 0 Token 闹钟、话术动作编排与轻互动选项气泡 / 2026-11-20
 
 - **轻量陪伴记忆透明化升级（`schema v2`，[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：

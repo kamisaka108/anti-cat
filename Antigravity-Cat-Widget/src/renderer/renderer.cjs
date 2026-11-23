@@ -21,8 +21,13 @@
   let pointer = null;
   let gesture = 0;
   let currentSound = null;
+  const sfxCache = new Map();
   let actionAudioToken = 0;
   let actionSound = null;
+  let stagedClickAction = null;
+  let dragPreloadTimer = null;
+  let pressReleaseTimer = null;
+  let motionHovered = false;
   let petAt = 0;
   let hoverCount = 0;
   let hoverTime = 0;
@@ -201,7 +206,11 @@
     const token = ++gesture;
     if (currentSound) currentSound.pause();
     if (!snapshot?.settings.sound || snapshot.settings.volume === 0) return;
-    const payload = await api.audio(kind);
+    let payload = sfxCache.get(kind);
+    if (!payload) {
+      payload = await api.audio(kind);
+      if (payload?.url) sfxCache.set(kind, payload);
+    }
     if (token !== gesture || !payload || !snapshot.settings.sound) return;
     currentSound = new Audio(payload.url);
     currentSound.volume = payload.effectiveVolume;
@@ -592,8 +601,7 @@
     const token = ++oneShotToken;
     activeOneShot = { actionId, priority, expression, startedAt: Date.now(), token };
     mascot.dataset.action = actionId;
-    if (withAudio && action.audioUrl) playActionAudio(action.audioUrl);
-    else stopActionAudio();
+    stopActionAudio();
 
     player.playOnce(
       actionId,
@@ -609,7 +617,13 @@
         }
         syncSprite();
       },
-      { endFrame }
+      {
+        endFrame,
+        onStart: () => {
+          if (oneShotToken !== token) return;
+          if (withAudio && action.audioUrl) playActionAudio(action.audioUrl);
+        },
+      }
     );
     return true;
   }
@@ -1431,7 +1445,53 @@
 
   const motion = $("motion");
   function animatePress(pressed) {
+    clearTimeout(pressReleaseTimer);
+    pressReleaseTimer = null;
     motion.dataset.pressed = String(pressed);
+  }
+
+  function releasePressVisual(downAt, immediate = false) {
+    clearTimeout(pressReleaseTimer);
+    pressReleaseTimer = null;
+    if (immediate || snapshot?.settings?.reducedMotion || !Number.isFinite(downAt)) {
+      motion.dataset.pressed = "false";
+      return;
+    }
+    const remaining = Math.max(0, 55 - (performance.now() - downAt));
+    if (remaining <= 4) {
+      motion.dataset.pressed = "false";
+      return;
+    }
+    pressReleaseTimer = setTimeout(() => {
+      pressReleaseTimer = null;
+      if (!pointer) motion.dataset.pressed = "false";
+    }, remaining);
+  }
+
+  function stageClickReaction(poolName) {
+    if (!character || snapshot?.settings?.reducedMotion || activeOneShot) return;
+    if (stagedClickAction?.pool === poolName && stagedClickAction.actionId && player.isCached(stagedClickAction.actionId)) {
+      return;
+    }
+    const raw = character.pools?.[poolName];
+    const valid = Array.isArray(raw) ? raw.filter((id) => character.actionsById?.[id]) : [];
+    if (!valid.length) return;
+    const cached = valid.find((id) => id !== lastPickedAction && player.isCached(id));
+    const candidates = lastPickedAction && valid.length > 1 ? valid.filter((id) => id !== lastPickedAction) : valid;
+    const nextId = cached || candidates[Math.floor(Math.random() * candidates.length) % candidates.length];
+    stagedClickAction = { pool: poolName, actionId: nextId };
+    player.preload(nextId);
+  }
+
+  function consumeClickAction(poolName) {
+    if (stagedClickAction?.pool === poolName && stagedClickAction.actionId && character?.actionsById?.[stagedClickAction.actionId]) {
+      const id = stagedClickAction.actionId;
+      stagedClickAction = null;
+      lastPickedAction = id;
+      return id;
+    }
+    stagedClickAction = null;
+    return pickPoolAction(poolName);
   }
 
   function activate() {
@@ -1460,22 +1520,32 @@
     temporary = null;
     closed = false;
     armBubble();
+    const needsSave = snapshot?.settings?.bubblePage !== "quota" || !snapshot?.settings?.bubbleOn;
     selected = "quota";
-    api.save({ bubblePage: "quota", bubbleOn: true });
+    if (needsSave) api.save({ bubblePage: "quota", bubbleOn: true });
     render();
   }
 
-  motion.addEventListener("pointerenter", () => {
-    if (character?.dragAnimationId && !snapshot?.settings?.reducedMotion) {
-      player.preload(character.dragAnimationId);
-    }
+  motion.addEventListener("pointerenter", (e) => {
+    motionHovered = true;
+    if (snapshot?.settings?.reducedMotion || !character) return;
+    const region = detectRegion(e.clientX, e.clientY);
+    const pool = region === "head" ? "clickHead" : region === "body" ? "clickBody" : "clickDefault";
+    stageClickReaction(pool);
+  });
+  motion.addEventListener("pointerleave", () => {
+    motionHovered = false;
   });
 
   motion.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     markUserInteraction();
+    clearTimeout(dragPreloadTimer);
     if (character?.dragAnimationId && !snapshot?.settings?.reducedMotion) {
-      player.preload(character.dragAnimationId);
+      dragPreloadTimer = setTimeout(() => {
+        dragPreloadTimer = null;
+        if (pointer && character?.dragAnimationId) player.preload(character.dragAnimationId);
+      }, 110);
     }
     pointer = {
       id: e.pointerId,
@@ -1483,6 +1553,7 @@
       y: e.screenY,
       clientX: e.clientX,
       clientY: e.clientY,
+      downAt: performance.now(),
       moved: false,
     };
     motion.setPointerCapture(e.pointerId);
@@ -1495,7 +1566,13 @@
     if (pointer) {
       pointer.clientX = e.clientX;
       pointer.clientY = e.clientY;
-      if (Math.hypot(e.screenX - pointer.x, e.screenY - pointer.y) > 4) pointer.moved = true;
+      const dist = Math.hypot(e.screenX - pointer.x, e.screenY - pointer.y);
+      if (dist > 2 && character?.dragAnimationId && !snapshot?.settings?.reducedMotion) {
+        clearTimeout(dragPreloadTimer);
+        dragPreloadTimer = null;
+        player.preload(character.dragAnimationId);
+      }
+      if (dist > 4) pointer.moved = true;
       api.pointer({ action: "move", point: { x: e.screenX, y: e.screenY } });
       return;
     }
@@ -1531,32 +1608,17 @@
 
   async function release(cancel = false) {
     if (!pointer) return;
+    clearTimeout(dragPreloadTimer);
+    dragPreloadTimer = null;
     const pt = pointer;
     pointer = null;
-    const result = await api.pointer(cancel ? "cancel" : "up");
-    animatePress(false);
+    releasePressVisual(pt.downAt, Boolean(cancel || pt.moved));
     play("release");
-    if (!cancel) markUserInteraction();
-    if (result?.moved && !cancel) {
-      stopActionAudio();
-      if (
-        !snapshot?.settings?.reducedMotion &&
-        snapshot?.settings?.easterEggs !== false &&
-        character?.actionsById?.["原地重力下蹲压缩"] &&
-        ["idle", "offline", "warning"].includes(snapshot?.persistentState)
-      ) {
-        triggerOneShot("原地重力下蹲压缩", {
-          priority: "drag-drop",
-          withAudio: false,
-          endFrame: 36,
-        });
-      }
-      return;
-    }
-    if (cancel && wasDraggedState) {
-      stopActionAudio();
-    }
-    if (!result?.moved && !cancel) {
+
+    // Stationary click: respond synchronously at 0ms without blocking behind main-process IPC round-trip.
+    if (!pt.moved && !cancel) {
+      markUserInteraction();
+      api.pointer("up").catch(() => {});
       const streak = trackClickStreak();
       const region = detectRegion(pt.clientX, pt.clientY);
       if (maybePlayWakeTransition(true)) {
@@ -1586,10 +1648,33 @@
         triggerOneShot(pickPoolAction("petting"), { priority: "click", withAudio: true });
         return;
       }
-      if (!egg && (!activeOneShot || activeOneShot.priority === "drag-drop" || Date.now() - activeOneShot.startedAt > 1500)) {
+      if (!egg && (!activeOneShot || activeOneShot.priority === "drag-drop" || Date.now() - activeOneShot.startedAt > 900)) {
         const pool = region === "head" ? "clickHead" : region === "body" ? "clickBody" : "clickDefault";
-        triggerOneShot(pickPoolAction(pool), { priority: "click", withAudio: true });
+        triggerOneShot(consumeClickAction(pool), { priority: "click", withAudio: true });
       }
+      return;
+    }
+
+    const result = await api.pointer(cancel ? "cancel" : "up");
+    if (!cancel) markUserInteraction();
+    if (result?.moved && !cancel) {
+      stopActionAudio();
+      if (
+        !snapshot?.settings?.reducedMotion &&
+        snapshot?.settings?.easterEggs !== false &&
+        character?.actionsById?.["原地重力下蹲压缩"] &&
+        ["idle", "offline", "warning"].includes(snapshot?.persistentState)
+      ) {
+        triggerOneShot("原地重力下蹲压缩", {
+          priority: "drag-drop",
+          withAudio: false,
+          endFrame: 36,
+        });
+      }
+      return;
+    }
+    if (cancel && wasDraggedState) {
+      stopActionAudio();
     }
   }
 
@@ -1626,6 +1711,7 @@
     const prev = snapshot;
     const wasSuspended = isHostSuspended(prev);
     if (prev && (!data.settings.sound || data.settings.soundSet !== prev.settings.soundSet || data.settings.volume !== prev.settings.volume)) {
+      sfxCache.clear();
       stopSound();
     } else if (prev && !data.settings.actionAudio) {
       stopActionAudio();
@@ -1871,6 +1957,8 @@
     stopToastScript();
     clearTimeout(eggTimer);
     clearTimeout(clickStreakTimer);
+    clearTimeout(dragPreloadTimer);
+    clearTimeout(pressReleaseTimer);
     clearIdleTimers();
     clearWorkTimers();
     clearInterval(ambient);

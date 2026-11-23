@@ -1380,4 +1380,13 @@ test("parseScriptedReply parses multi-cue [act:...] offsets, strips invalid tags
   assert(Array.isArray(dlg.careWater) && dlg.careWater.length >= 2);
   assert(Array.isArray(dlg.careFocus) && dlg.careFocus.length >= 2);
   assert(Array.isArray(dlg.careRest) && dlg.careRest.length >= 2);
+
+  // Verify SpritePlayer.isCached helper works cleanly.
+  const { SpritePlayer } = require("../src/renderer/sprite-player.js");
+  const mockCanvas = { width: 640, height: 360, dataset: {}, getContext: () => ({ clearRect() {}, drawImage() {} }) };
+  const sp = new SpritePlayer(mockCanvas);
+  assert.equal(sp.isCached("待机呼吸休闲"), false);
+  sp.cache.set("待机呼吸休闲", { status: "ready", image: { naturalWidth: 5120 }, lastUsed: 1 });
+  assert.equal(sp.isCached("待机呼吸休闲"), true);
+  sp.destroy();
 });
