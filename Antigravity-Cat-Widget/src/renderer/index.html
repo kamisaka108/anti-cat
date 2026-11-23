@@ -47,12 +47,11 @@
         <button type="button" data-dial-min="45">45分</button>
       </div>
       <input id="alarm-dial-label" type="text" maxlength="24" placeholder="提醒事项，如：专注/喝水" aria-label="番茄闹钟提醒事项">
-      <button id="alarm-dial-start" class="agy-alarm__start" type="button">开始计时</button>
+      <div class="agy-alarm__btns">
+        <button id="alarm-dial-start" class="agy-alarm__start" type="button">开始计时</button>
+        <button id="alarm-dial-cancel" class="agy-alarm__cancel" type="button" hidden title="取消当前计时" aria-label="取消当前计时">取消</button>
+      </div>
     </div>
-  </div>
-  <div id="alarm-dial-active" class="agy-alarm__active" hidden>
-    <span id="alarm-dial-active-text"></span>
-    <button id="alarm-dial-cancel" type="button" title="取消该提醒" aria-label="取消当前提醒">×</button>
   </div>
 </div>
 <div id="value" class="agy-bubble__value" hidden></div><div id="detail" hidden></div><div class="agy-bubble__meta" id="meta">本机只读 · 不估算账户余额</div>

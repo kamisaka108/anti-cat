@@ -124,7 +124,7 @@
     if (!closed) {
       if (selected === "ai" && document.activeElement === $("ai-input")) return;
       if (alarmDialOpen && (dialDragging || document.activeElement === $("alarm-dial-label"))) return;
-      const delay = alarmDialOpen ? 25000 : selected === "ai" ? 14000 : 6500;
+      const delay = alarmDialOpen ? 5000 : selected === "ai" ? 14000 : 6500;
       autoHide = setTimeout(() => {
         closed = true;
         alarmDialOpen = false;
@@ -825,23 +825,17 @@
       btn.classList.toggle("is-active", !showActive && m === dialMinutes);
     }
 
-    const activeBar = $("alarm-dial-active");
-    const activeText = $("alarm-dial-active-text");
-    if (activeBar && activeText) {
+    const cancelBtn = $("alarm-dial-cancel");
+    if (cancelBtn) {
+      cancelBtn.hidden = !soonest;
       if (soonest) {
-        const remMs = Math.max(0, (soonest.fireAt || 0) - Date.now());
-        const remStr = AlarmDial ? AlarmDial.formatDialClock(remMs) : "";
         const totalCount = snapshot?.alarms?.length || 1;
-        const more = totalCount > 1 ? ` · 共${totalCount}个` : "";
-        activeText.textContent = `⏱ ${soonest.timeLabel} ${soonest.label} (${remStr})${more}`;
-        activeBar.hidden = false;
-      } else {
-        activeBar.hidden = true;
+        cancelBtn.title = `取消 ${soonest.timeLabel} ${soonest.label}${totalCount > 1 ? `（共 ${totalCount} 个提醒）` : ""}`;
       }
     }
 
     if (alarmDialOpen) {
-      $("meta").textContent = dialStatusMsg || "转盘拖动 / 滚轮调时";
+      $("meta").textContent = dialStatusMsg || "";
     }
     syncDialTimer();
   }
@@ -1883,7 +1877,7 @@
         if (labelInput) labelInput.value = "";
         if (Array.isArray(res.alarms) && snapshot) snapshot.alarms = res.alarms;
         dialWatchingActive = true;
-        setDialStatus(`已定好 ${res.alarm.timeLabel} 提醒，收起也会准时叫你~`, 4500);
+        setDialStatus(`已定好 ${res.alarm.timeLabel} 提醒~`, 2600);
         play("release");
         triggerOneShot(pickActTagAction("cheer") || "轻快记录", { priority: "ai", withAudio: false });
         renderAlarmDial();
@@ -1901,6 +1895,7 @@
   if (dialSvg) {
     dialSvg.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      e.preventDefault();
       e.stopPropagation();
       markUserInteraction();
       clearTimeout(autoHide);
@@ -1969,19 +1964,13 @@
   if ($("alarm-dial-start")) {
     $("alarm-dial-start").onclick = startDialAlarm;
   }
-  if ($("alarm-dial-active-text")) {
-    $("alarm-dial-active-text").onclick = () => {
-      dialWatchingActive = true;
-      renderAlarmDial();
-    };
-  }
   if ($("alarm-dial-cancel")) {
     $("alarm-dial-cancel").onclick = async () => {
       const soonest = getSoonestAlarm();
       if (!soonest) return;
       const res = await api.alarmRemove?.(soonest.id);
       if (Array.isArray(res?.alarms) && snapshot) snapshot.alarms = res.alarms;
-      setDialStatus("已取消该本地闹钟", 2800);
+      setDialStatus("已取消该提醒", 2200);
       renderAlarmDial();
     };
   }

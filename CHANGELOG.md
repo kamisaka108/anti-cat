@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.7.3 · 番茄时钟气泡视觉精修、移除选框与溢出计时条、统一 5 秒自动收起 / 2026-11-23
+
+- **精修番茄时钟气泡排版与交互细节（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 彻底去除鼠标点击/拖动旋转表盘时的原生黄色焦点框（`pointerdown` `preventDefault` + 清除 `:focus` 外框）。
+  - 番茄时钟模式气泡改为圆角卡片（`border-radius: 24px`），将关闭 `×` 移至右上角标题区不与输入框重叠，并修复预设胶囊与紫色渐变「开始计时」按钮样式被基础主题覆盖的问题。
+  - 移除底部冗余的同步计时白条（避免重复展示并超出气泡边界）与「转盘拖动 / 滚轮调时」提示字样，有运行中倒计时时在「开始计时」旁提供紧凑「取消」按钮，倒计时直接由左侧表盘实时呈现。
+  - 将番茄时钟气泡的无操作自动收起时间由独立 `25 秒` 收紧为 **`5 秒`**（鼠标悬停、拖动表盘或输入事项期间仍自动暂停倒计时，移开后 5 秒自然收起）。
+- **测试与验收**：单元测试 `npm test`（84 项）与 Electron 端到端运行时验收 `npm run verify:runtime` 全绿。
+
 ## 1.7.2 · 加深贴边半藏躲藏幅度与清理气泡底栏 0 Token 提示 / 2026-11-23
 
 - **加深贴边半藏、探头与贴边打盹的隐藏深度（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：
