@@ -919,7 +919,7 @@ if (!app.requestSingleInstanceLock()) {
         localReply = {
           text: `好哒~ 已定好 ${added.alarm.timeLabel}${repeatTag} 提醒你「${added.alarm.label}」，到点本喵一定准时敲桌叫你！`,
           mood: "proud",
-          model: "本地闹钟 · 0 Token",
+          model: "✦ 本地闹钟",
           localAlarm: { type: "added", alarm: added.alarm },
           at: Date.now(),
         };
@@ -931,7 +931,7 @@ if (!app.requestSingleInstanceLock()) {
         localReply = {
           text,
           mood: list.length ? "idle" : "shy",
-          model: "本地闹钟 · 0 Token",
+          model: "✦ 本地闹钟",
           localAlarm: { type: "list", count: list.length },
           at: Date.now(),
         };
@@ -940,7 +940,7 @@ if (!app.requestSingleInstanceLock()) {
         localReply = {
           text: cleared.count > 0 ? `好嘞，已经帮主人取消全部 ${cleared.count} 个本地闹钟啦~` : "本来就没有活跃闹钟需要取消哦~",
           mood: "idle",
-          model: "本地闹钟 · 0 Token",
+          model: "✦ 本地闹钟",
           localAlarm: { type: "cleared", count: cleared.count },
           at: Date.now(),
         };
@@ -949,7 +949,7 @@ if (!app.requestSingleInstanceLock()) {
         localReply = {
           text: res.ok ? `已帮主人取消刚才的闹钟「${res.removed.label}」啦~` : "现在没有可以取消的闹钟哦~",
           mood: "idle",
-          model: "本地闹钟 · 0 Token",
+          model: "✦ 本地闹钟",
           localAlarm: { type: "removed", ok: res.ok },
           at: Date.now(),
         };
@@ -978,7 +978,7 @@ if (!app.requestSingleInstanceLock()) {
     };
 
     if (!s.aiEnabled) {
-      const fastRes = runLocalFallback("本地快响 · 0 Token");
+      const fastRes = runLocalFallback("✦ 星语回应");
       if (fastRes) return fastRes;
       return {
         ok: false,

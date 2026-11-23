@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.7.2 · 加深贴边半藏躲藏幅度与清理气泡底栏 0 Token 提示 / 2026-11-23
+
+- **加深贴边半藏、探头与贴边打盹的隐藏深度（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：
+  - 结合 `16:9` 精灵图留白比例，将贴边半藏由 `±24%` 调整为 **`±48%`**、贴边打盹调整为 **`±44%`**、悬停/切回探头偷看调整为 **`±26%` + `∓7°`**，真正呈现出半身藏进屏幕边缘后只露猫耳与半张脸探头的视觉效果；同步将 `Zzz`、探头小标签及悬浮工具栏锚定到靠屏幕内侧，避免被边缘裁切。
+- **清理回复与小活动气泡底栏的 `0 Token` 字样（[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 将本地快响、关怀快捷回应、小活动实况、番茄表盘及本地闹钟气泡底栏统一精简为干净自然的 `✦ 陪伴中` / `✦ 小活动实况` / `✦ 本地闹钟` 等文案，提升对话沉浸感。
+- **测试与验收**：单元测试 `npm test`（84 项）与 Electron 端到端运行时验收 `npm run verify:runtime` 全绿。
+
 ## 1.7.1 · 「我的自定义」人设备份槽、独立旋转番茄时钟闹钟气泡与连点小剧场防横跳优化 / 2026-11-23
 
 - **「我的自定义」人设独立备份槽（[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)）**：

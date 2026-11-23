@@ -841,7 +841,7 @@
     }
 
     if (alarmDialOpen) {
-      $("meta").textContent = dialStatusMsg || "转盘拖动 / 滚轮调时 · 纯本地 0 Token";
+      $("meta").textContent = dialStatusMsg || "转盘拖动 / 滚轮调时";
     }
     syncDialTimer();
   }
@@ -1031,8 +1031,8 @@
   }
 
   function formatReplyModelMeta(reply, isProactive = false) {
-    if (reply?.localAlarm) return "本地闹钟 · 0 Token";
-    if (reply?.localFastReply) return reply.model || "本地快响 · 0 Token";
+    if (reply?.localAlarm) return "✦ 本地闹钟";
+    if (reply?.localFastReply) return reply.model || "✦ 星语回应";
     if (reply?.fallbackFrom) {
       const base = `${reply.model || snapshot?.settings?.aiModel || "AI 伴侣"} · 自动顺延(${reply.fallbackFrom})`;
       return isProactive ? `${base} · 主动` : base;
@@ -1200,7 +1200,7 @@
               title: "✦ 星语 · 干饭愉快",
               text: sayLine("careMealGo", "这才乖嘛！快去吃顿热乎饭，本喵守好电脑等你满血回来~"),
               mood: "proud",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 4800,
               withCue: false,
             });
@@ -1220,7 +1220,7 @@
               title: "✦ 本地闹钟已定好",
               text: `好哒~ 20 分钟后${t}准时提醒你去吃饭，届时不许再拖啦！`,
               mood: "proud",
-              meta: "本地闹钟 · 0 Token",
+              meta: "✦ 本地闹钟",
               durationMs: 5500,
               withCue: false,
             });
@@ -1239,7 +1239,7 @@
               title: "✦ 星语 · 放松一下",
               text: sayLine("careStretchGo", "嗯嗯，站起来甩甩手腕、看看远处，本喵替你盯着屏幕呢~"),
               mood: "proud",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 4800,
               withCue: false,
             });
@@ -1309,16 +1309,16 @@
           if (res?.ok && res.reply?.text) {
             present(res.reply.text, "小活动轻实况 · AI");
           } else {
-            present(localText, "小活动实况 · 0 Token");
+            present(localText, "✦ 小活动实况");
           }
         })
         .catch(() => {
-          present(localText, "小活动实况 · 0 Token");
+          present(localText, "✦ 小活动实况");
         });
       return;
     }
 
-    present(localText, "小活动实况 · 0 Token");
+    present(localText, "✦ 小活动实况");
   }
 
   function buildCareOptions(trigger) {
@@ -1334,7 +1334,7 @@
               title: "✦ 星语 · 晚安",
               text: sayLine("careSleep", "乖巧~ 快钻被窝好好睡一觉，晚安喵！"),
               mood: "proud",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 5000,
               withCue: false,
             });
@@ -1355,7 +1355,7 @@
               title: "✦ 本地闹钟已定好",
               text: `好哒~ 20 分钟后${t}准时敲桌催你去睡，届时不许赖皮哦！`,
               mood: "proud",
-              meta: "本地闹钟 · 0 Token",
+              meta: "✦ 本地闹钟",
               durationMs: 6500,
               withCue: false,
             });
@@ -1375,7 +1375,7 @@
               title: "✦ 星语 · 休息一下",
               text: sayLine("careWater", "活动下肩颈、喝口温水，本喵在这里乖乖等你回来~"),
               mood: "proud",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 5000,
               withCue: false,
             });
@@ -1396,7 +1396,7 @@
               title: "✦ 本地闹钟已定好",
               text: `收到~ 30 分钟后${t}再提醒你喝水伸懒腰，记得保护脖子哦！`,
               mood: "proud",
-              meta: "本地闹钟 · 0 Token",
+              meta: "✦ 本地闹钟",
               durationMs: 6500,
               withCue: false,
             });
@@ -1415,7 +1415,7 @@
               title: "✦ 星语 · 打气",
               text: sayLine("careFocus", "这才对嘛！本喵给你加油，专心冲一波~"),
               mood: "proud",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 4800,
               withCue: false,
             });
@@ -1430,7 +1430,7 @@
               title: "✦ 星语 · 放行",
               text: sayLine("careRest", "好吧好吧，那就再放你歇一会儿，本喵先不催啦~"),
               mood: "shy",
-              meta: "本地回应 · 0 Token",
+              meta: "✦ 陪伴中",
               durationMs: 4800,
               withCue: false,
             });
@@ -1641,7 +1641,7 @@
                       title: "✦ 本地闹钟已撤销",
                       text: "好嘞，已经取消刚才那条闹钟啦，不会误响的~",
                       mood: "idle",
-                      meta: "本地闹钟 · 0 Token",
+                      meta: "✦ 本地闹钟",
                       durationMs: 4500,
                       withCue: false,
                     });
@@ -2424,7 +2424,7 @@
         ? "我在呢！想聊点什么，或者直接说“20分钟后提醒我喝水”设闹钟~"
         : "当前尚未开启 AI 伴侣，不过可以直接在下方输入“20分钟后提醒我喝水”免费设本地闹钟哦~",
       mood: "",
-      meta: aiOn ? "Esc 收起 · 本地闹钟 0 Token" : "本地闹钟可用 · Esc 收起",
+      meta: aiOn ? "Esc 收起 · 支持直接说设闹钟" : "本地闹钟可用 · Esc 收起",
       durationMs: 0,
       withCue: false,
       keepComposer: true,
@@ -2445,7 +2445,7 @@
       title: `✦ ${prefix}`,
       text: `${alarm.timeLabel} · 「${alarm.label}」时间到啦，别忘记哦！`,
       mood: "proud",
-      meta: alarm.repeat === "daily" ? "每日重复闹钟 · 0 Token" : "本地闹钟 · 0 Token",
+      meta: alarm.repeat === "daily" ? "✦ 每日重复闹钟" : "✦ 本地闹钟",
       durationMs: 0,
       withCue: true,
       options: [
@@ -2466,7 +2466,7 @@
               title: "✦ 已顺延 5 分钟",
               text: `好哒~ 5 分钟后${t}再敲桌叫你「${alarm.label}」！`,
               mood: "shy",
-              meta: "本地闹钟 · 0 Token",
+              meta: "✦ 本地闹钟",
               durationMs: 4500,
               withCue: false,
             });
