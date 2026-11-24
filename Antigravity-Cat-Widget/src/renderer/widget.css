@@ -9,12 +9,26 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .agy-art .agy-phrase{font-size:24px}
 .bubble-nav{display:flex;justify-content:center;align-items:center;gap:8px;height:22px;margin-top:3px}
 .agy-art .bubble-nav button{padding:0 8px;background:#f1eef9;border:1px solid #e0dbef;line-height:20px;font-size:17px;border-radius:5px}.bubble-nav span{font-size:9px;color:#8d8aa5}
-.widget-tools{position:absolute;right:-6px;top:8px;display:flex;flex-direction:column;gap:6px;opacity:0;transition:opacity 150ms;z-index:4}
+.widget-tools{position:absolute;right:-6px;top:8px;display:flex;flex-direction:column;gap:6px;pointer-events:none;z-index:4;--tool-shift:-14px}
 .agy-art[data-dock="right"] .widget-tools,
-.agy-art[data-edge-side="right"] .widget-tools{right:auto;left:-6px}
-.agy-art:hover .widget-tools,.widget-tools:focus-within{opacity:1}
-.widget-tools button{width:26px;height:26px;border:1px solid #aaa8d7;border-radius:10px;corner-shape:squircle;background:#fff;color:#4f5a93;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.agy-art[data-edge-side="right"] .widget-tools{right:auto;left:-6px;--tool-shift:14px}
+.agy-art[data-tools-open="true"] .widget-tools,.widget-tools:has(:focus-visible){pointer-events:auto}
+.widget-tools button{position:relative;width:26px;height:26px;border:1px solid #aaa8d7;border-radius:10px;corner-shape:squircle;background:#fff;color:#4f5a93;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;opacity:0;transform:translate(var(--tool-shift),-10px) scale(.42);transition:transform 210ms cubic-bezier(.4,0,1,1),opacity 160ms ease,background 140ms ease,border-color 140ms ease,color 140ms ease}
+.widget-tools button:nth-child(4){transition-delay:0ms}
+.widget-tools button:nth-child(3){transition-delay:55ms}
+.widget-tools button:nth-child(2){transition-delay:110ms}
+.widget-tools button:nth-child(1){transition-delay:165ms}
+.agy-art[data-tools-open="true"] .widget-tools button,.widget-tools:has(:focus-visible) button{opacity:1;transform:translate(0,0) scale(1);transition:transform 360ms cubic-bezier(.22,1.45,.36,1),opacity 220ms ease,background 140ms ease,border-color 140ms ease,color 140ms ease}
+.agy-art[data-tools-open="true"] .widget-tools button:nth-child(1),.widget-tools:has(:focus-visible) button:nth-child(1){transition-delay:20ms}
+.agy-art[data-tools-open="true"] .widget-tools button:nth-child(2),.widget-tools:has(:focus-visible) button:nth-child(2){transition-delay:80ms}
+.agy-art[data-tools-open="true"] .widget-tools button:nth-child(3),.widget-tools:has(:focus-visible) button:nth-child(3){transition-delay:140ms}
+.agy-art[data-tools-open="true"] .widget-tools button:nth-child(4),.widget-tools:has(:focus-visible) button:nth-child(4){transition-delay:200ms}
+.agy-art[data-tools-open="true"] .widget-tools button:hover,.widget-tools:has(:focus-visible) button:hover{transform:translate(0,0) scale(1.1);background:#f6efff;border-color:#9e82de;color:#5c36a3;transition-delay:0ms}
+.agy-art[data-tools-open="true"] .widget-tools button:active,.widget-tools:has(:focus-visible) button:active{transform:translate(0,0) scale(.9);transition-delay:0ms}
 .widget-tools button.is-active{background:#ede2ff;border-color:#9b7be0;color:#663da8}
+#alarm-btn[data-has-alarm="true"]::after{content:"";position:absolute;top:2.5px;right:2.5px;width:5px;height:5px;border-radius:50%;background:#935eff;box-shadow:0 0 4px #b88cff}
+.agy-art[data-reduced-motion="true"] .widget-tools,.agy-art[data-reduced-motion="true"] .widget-tools button{transition:none;transition-delay:0ms}
+.agy-art[data-reduced-motion="true"] .widget-tools button{transform:none}
 .agy-motion{cursor:grab;touch-action:none;outline:none;width:var(--agy-width);height:var(--agy-height,202px);margin:0 auto;overflow:visible;transform-origin:50% 100%;translate:0 0;rotate:0deg;transition:translate 280ms cubic-bezier(.22,1,.36,1),rotate 280ms cubic-bezier(.22,1,.36,1)}.agy-motion:active{cursor:grabbing}
 .agy-art[data-reduced-motion="true"] .agy-motion{transition:none}
 .agy-art[data-edge-side="right"][data-edge-mode="tucked"] .agy-motion{translate:48% 0}
@@ -89,19 +103,28 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .agy-dial:focus{outline:none}
 .agy-dial:focus-visible{outline:none;filter:drop-shadow(0 0 5px rgba(154,119,221,.55))}
 .agy-dial__bg{fill:rgba(255,255,255,.82);stroke:#e2d4f8;stroke-width:1.2}
-.agy-dial__ticks line{stroke:#c7b2ec;stroke-width:1.4;stroke-linecap:round}
+.agy-dial__ticks line{stroke:#c7b2ec;stroke-width:1.4;stroke-linecap:round;transform-box:view-box;transform-origin:60px 60px;transition:transform 170ms cubic-bezier(.22,1.35,.36,1),stroke 140ms ease,stroke-width 140ms ease}
 .agy-dial__ticks line.is-major{stroke:#9a77dd;stroke-width:2}
+.agy-dial__ticks line.is-near{stroke:#8a5de8;stroke-width:2.3;transform:scale(1.06)}
+.agy-dial__ticks line.is-hit{stroke:#6f39d6;stroke-width:3;transform:scale(1.16)}
 .agy-dial__track{fill:none;stroke:#e6daf9;stroke-width:7.5}
 .agy-dial__arc{fill:none;stroke:url(#alarm-dial-grad);stroke-width:7.5;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(173,126,255,.45))}
-.agy-dial__knob-outer{fill:#fff;stroke:#8b5ee0;stroke-width:2.4;filter:drop-shadow(0 1px 4px rgba(96,59,163,.3))}
-.agy-dial__knob-core{fill:#b07aff}
+.agy-dial__knob-outer{fill:#fff;stroke:#8b5ee0;stroke-width:2.4;filter:drop-shadow(0 1px 4px rgba(96,59,163,.3));transform-box:fill-box;transform-origin:center;transition:transform 200ms cubic-bezier(.22,1.4,.36,1),stroke 140ms ease,filter 140ms ease}
+.agy-dial__knob-core{fill:#b07aff;transform-box:fill-box;transform-origin:center;transition:transform 200ms cubic-bezier(.22,1.4,.36,1),fill 140ms ease}
+.agy-dial:hover .agy-dial__knob-outer{transform:scale(1.22)}
+.agy-dial:hover .agy-dial__knob-core{transform:scale(1.2)}
+.agy-dial.is-dragging .agy-dial__knob-outer{transform:scale(1.45);stroke:#6d39d4;filter:drop-shadow(0 2px 7px rgba(109,57,212,.48))}
+.agy-dial.is-dragging .agy-dial__knob-core{transform:scale(1.48);fill:#7c47e6}
+.agy-art[data-reduced-motion="true"] .agy-dial__ticks line,.agy-art[data-reduced-motion="true"] .agy-dial__knob-outer,.agy-art[data-reduced-motion="true"] .agy-dial__knob-core{transition:none;transform:none}
 .agy-dial__center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
 .agy-dial__center strong{font-size:20px;line-height:1.1;font-variant-numeric:tabular-nums;color:#6c3fb6;letter-spacing:.3px}
 .agy-dial__center span{font-size:10px;color:#8c74b0;margin-top:2px;max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agy-alarm__side{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .agy-alarm__presets{display:grid;grid-template-columns:1fr 1fr;gap:5px}
-.agy-art .agy-bubble[data-mode="alarm"] .agy-alarm__presets button{border:1px solid #d5c3f2;background:#f7f1ff;color:#6640a3;border-radius:11px;corner-shape:squircle;padding:3px 0;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.35}
+.agy-art .agy-bubble[data-mode="alarm"] .agy-alarm__presets button{border:1px solid #d5c3f2;background:#f7f1ff;color:#6640a3;border-radius:11px;corner-shape:squircle;padding:3px 0;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.35;transition:background 140ms ease,border-color 140ms ease,transform 180ms cubic-bezier(.22,1.35,.36,1)}
 .agy-art .agy-bubble[data-mode="alarm"] .agy-alarm__presets button:hover{background:#ebddff}
+.agy-art .agy-bubble[data-mode="alarm"] .agy-alarm__presets button:active{transform:scale(.93)}
+.agy-art[data-reduced-motion="true"] .agy-bubble[data-mode="alarm"] .agy-alarm__presets button{transition:none;transform:none}
 .agy-art .agy-bubble[data-mode="alarm"] .agy-alarm__presets button.is-active{background:#e4d1ff;border-color:#9e7ae0;color:#4f2991}
 .agy-alarm__side input{width:100%;min-width:0;border:1px solid #d3c2ef;background:#ffffffea;border-radius:11px;corner-shape:squircle;padding:4px 7px;font:inherit;font-size:11.5px;color:#4a3375}
 .agy-alarm__side input:focus{outline:2px solid #b49aee;outline-offset:1px}

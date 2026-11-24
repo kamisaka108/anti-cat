@@ -1055,8 +1055,9 @@ test("buildCompactContext scopes clock & IDE context cleanly, TranscriptAdapter 
 
   const sysPrompt = buildSystemPrompt("");
   assert(sysPrompt.includes("平时不要主动报时") && sysPrompt.includes("不要套用固定模板") && sysPrompt.includes("严禁自行编造"));
+  assert(!sysPrompt.includes("星语"));
   const customSys = buildSystemPrompt("自称阿喵，不用我字");
-  assert(customSys.includes("自称阿喵") && !customSys.includes("你是“星语”"));
+  assert(customSys.includes("自称阿喵") && !customSys.includes("星空紫耳猫娘桌面小宠"));
 
   // TranscriptAdapter extracts USER_REQUEST over CONTEXT_SUMMARY and keeps the newest session in scan().
   const extracted = sanitizeBriefText("<CONTEXT_SUMMARY>old summary README</CONTEXT_SUMMARY><USER_REQUEST>新的问题</USER_REQUEST>");
@@ -1729,4 +1730,140 @@ test("v1.7.1: custom persona backup slot auto-preserves hand-written prompt and 
   assert.equal(AlarmDial.formatDialClock(25 * 60000), "25:00");
   assert.equal(AlarmDial.formatDialClock(65 * 1000), "01:05");
   assert.equal(AlarmDial.formatDialClock(3661 * 1000), "1:01:01");
+});
+
+test("v1.7.6: away-nudge isolates stale manual history & old habits, rotates angles, supports manual follow-up, and petName replaces 星语", async () => {
+  const { DIALOG_TTL_MS } = require("../src/domain/ai-memory.cjs");
+  const { PERSONA_PRESETS } = require("../src/adapters/ai-provider.cjs");
+  const { tryLocalFastReply } = require("../src/domain/ai-sentinel.cjs");
+
+  let fakeNow = new Date("2026-11-24T16:00:00").getTime();
+  const dir = tmpDir();
+  const memPath = path.join(dir, "ai-memory.json");
+
+  // Seed memory with an old manual dialog (>2h), a 3-day-old late-night note, and heavy cumulative appHabits.
+  fs.writeFileSync(
+    memPath,
+    JSON.stringify({
+      schemaVersion: 2,
+      profile: { callMe: "主人", aboutMe: "", preferences: [], boundaries: "" },
+      recentTopics: [],
+      appHabits: { "qq:chat": { app: "QQ", kind: "chat", count: 36, lastAt: fakeNow - 1000 } },
+      careNotes: [{ key: "late-night-habit", text: "最近累计熬夜 2 晚", at: fakeNow - 65 * 3600000, updatedAt: fakeNow - 65 * 3600000 }],
+      recentDialogs: [
+        { role: "user", text: "狂挠猫猫肚皮痒", at: fakeNow - DIALOG_TTL_MS - 60000 },
+        { role: "assistant", text: "呀！那里绝对不可以挠啦！", at: fakeNow - DIALOG_TTL_MS - 60000 },
+      ],
+      lateNightDate: "2026-11-21",
+      lateNightDays: 2,
+      lastWorkBreakAt: 0,
+    }),
+    "utf8"
+  );
+
+  const mem = new AIMemoryStore({ filePath: memPath, now: () => fakeNow });
+  // Stale dialogs older than 2 hours must NOT hydrate into a fresh session.
+  assert.equal(mem.getInitialHistory().length, 0);
+  // 65h-old late-night note must not bleed into daytime digest.
+  assert(!mem.formatDigest().includes("最近累计熬夜 2 晚"));
+
+  const captured = [];
+  const sentinel = new AISentinel({ budgetPath: path.join(dir, "b.json"), cooldownPath: path.join(dir, "c.json"), now: () => fakeNow });
+  const comp = new AICompanion({
+    sentinel,
+    memoryStore: mem,
+    screenSense: new ScreenSense({ allowNonWindowsForTest: true, execFn: async () => '{"app":"Antigravity","title":"anti-cat"}' }),
+    generateFn: async (opts) => {
+      captured.push({ userText: opts.userText, history: opts.history });
+      return { text: `欢迎回来第 ${captured.length} 次~`, mood: "proud", model: opts.model };
+    },
+  });
+
+  const cfg = { aiEnabled: true, aiProvider: "ollama", aiModel: "qwen2.5:7b", aiProactiveOn: true, aiMemoryOn: true, aiCooldownMinutes: 5, aiDailyMaxCalls: 40 };
+
+  // Seed fresh manual chat turn first.
+  await comp.runQuery({ settings: cfg, trigger: "manual", userQuestion: "刚挠了猫猫肚皮" });
+  assert.equal(comp.history.length, 2);
+
+  // Advance past cooldown and fire first away-nudge: must NOT send manual history, old late-night note, cumulative QQ habit, or static Antigravity window.
+  fakeNow += 15 * 60000;
+  const n1 = await comp.runQuery({
+    settings: cfg,
+    trigger: "away-nudge",
+    awayInfo: { awayMinutes: 6, awayScreenMeta: { app: "chrome", appKind: "browser", title: "文档" } },
+  });
+  assert.equal(n1.ok, true);
+  const call1 = captured[captured.length - 1];
+  assert.equal(call1.history.length, 0);
+  assert(call1.userText.includes("欢迎切入点="));
+  assert(!call1.userText.includes("最近累计熬夜"));
+  assert(!call1.userText.includes("常去=QQ"));
+  assert(!call1.userText.includes("当前窗口=Antigravity"));
+  // Proactive reply must not push an orphan assistant-only entry into manual history.
+  assert.equal(comp.history.length, 2);
+
+  // Fire second away-nudge after cooldown: still zero history and rotates to a different welcome angle.
+  fakeNow += 20 * 60000;
+  const n2 = await comp.runQuery({
+    settings: cfg,
+    trigger: "away-nudge",
+    awayInfo: { awayMinutes: 8 },
+  });
+  assert.equal(n2.ok, true);
+  const call2 = captured[captured.length - 1];
+  assert.equal(call2.history.length, 0);
+  assert.notEqual(call1.userText.match(/欢迎切入点=[^|]+/)?.[0], call2.userText.match(/欢迎切入点=[^|]+/)?.[0]);
+
+  // Manual follow-up ("接着聊") within 15m after away-nudge includes the just-fired greeting cleanly.
+  fakeNow += 60000;
+  await comp.runQuery({ settings: cfg, trigger: "manual", userQuestion: "刚去泡了杯茶" });
+  const call3 = captured[captured.length - 1];
+  assert(call3.history.some((h) => h.role === "assistant" && h.text === n2.reply.text));
+
+  // Pet name setting defaults cleanly and no built-in persona or local intro uses 星语.
+  const sm = new SettingsManager(path.join(dir, "settings.json"));
+  assert.equal(sm.get("petName"), "小猫");
+  sm.update({ petName: "阿喵" });
+  assert.equal(sm.get("petName"), "阿喵");
+  assert(PERSONA_PRESETS.every((p) => !p.label.includes("星语") && !p.prompt.includes("星语")));
+  const intro = tryLocalFastReply("你是谁", { petName: "阿喵" });
+  assert(intro && intro.text.includes("阿喵") && !intro.text.includes("星语"));
+
+  // parseCompanionReply strips [mood:happy], [mood:cheer], and any unrecognized [mood:...] tag cleanly without leaking raw text.
+  const { parseCompanionReply } = require("../src/adapters/ai-provider.cjs");
+  const mHappy = parseCompanionReply("主人终于回来啦！要贴贴才行哦~\n[mood:happy]");
+  assert.equal(mHappy.text, "主人终于回来啦！要贴贴才行哦~");
+  assert.equal(mHappy.mood, "proud");
+  const mAngry = parseCompanionReply("哼！才没有等你呢 [mood: angry]");
+  assert.equal(mAngry.text, "哼！才没有等你呢");
+  assert.equal(mAngry.mood, "worry");
+  const mUnknown = parseCompanionReply("今天天气真好~ [mood:cozy]");
+  assert.equal(mUnknown.text, "今天天气真好~");
+  assert.equal(mUnknown.mood, "idle");
+
+  // Timeout errors use varied cat-themed copy instead of stiff "AI Studio 请求超时" text.
+  const { TIMEOUT_PET_LINES, pickTimeoutMessage, callGeminiAIStudio } = require("../src/adapters/ai-provider.cjs");
+  assert(Array.isArray(TIMEOUT_PET_LINES) && TIMEOUT_PET_LINES.length >= 5);
+  const t1 = pickTimeoutMessage(() => 0.1);
+  const t2 = pickTimeoutMessage(() => 0.1);
+  assert.notEqual(t1, t2);
+  assert(TIMEOUT_PET_LINES.every((line) => !line.includes("AI Studio")));
+  let caughtTimeout = null;
+  try {
+    await callGeminiAIStudio({
+      apiKey: "test-key",
+      model: "gemini-3-flash-preview",
+      userText: "测试超时",
+      maxRetries: 0,
+      fetchFn: async () => {
+        const e = new Error("aborted");
+        e.name = "AbortError";
+        throw e;
+      },
+    });
+  } catch (err) {
+    caughtTimeout = err;
+  }
+  assert(caughtTimeout && caughtTimeout.isTimeout === true);
+  assert(TIMEOUT_PET_LINES.includes(caughtTimeout.message));
 });

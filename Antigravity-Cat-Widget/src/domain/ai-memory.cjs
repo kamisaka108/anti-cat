@@ -3,6 +3,8 @@ const { sanitizeWindowTitle, classifyContext } = require("../adapters/screen-sen
 
 const MEMORY_SCHEMA_VERSION = 2;
 const MEMORY_TTL_MS = 14 * 24 * 3600 * 1000;
+const DIALOG_TTL_MS = 2 * 3600 * 1000;
+const LATE_NIGHT_DIGEST_TTL_MS = 36 * 3600 * 1000;
 const MAX_TOPICS = 5;
 const MAX_APP_HABITS = 6;
 const MAX_CARE_NOTES = 6;
@@ -330,8 +332,12 @@ class AIMemoryStore {
     return { ok: changed, snapshot: this.getSnapshot() };
   }
 
-  getInitialHistory() {
-    return this.data.recentDialogs.map((d) => ({ role: d.role, text: d.text }));
+  getInitialHistory(maxAgeMs = DIALOG_TTL_MS) {
+    const nowMs = this.now();
+    const limit = Number.isFinite(maxAgeMs) && maxAgeMs > 0 ? maxAgeMs : DIALOG_TTL_MS;
+    return this.data.recentDialogs
+      .filter((d) => !d.at || nowMs - d.at <= limit)
+      .map((d) => ({ role: d.role, text: d.text }));
   }
 
   upsertCareNote(key, text) {
@@ -538,7 +544,7 @@ class AIMemoryStore {
     this.save();
   }
 
-  formatDigest(maxChars = 200, { includeTopics = true, includeHabits = true } = {}) {
+  formatDigest(maxChars = 200, { includeTopics = true, includeHabits = true, includeCareNotes = true } = {}) {
     const nowMs = this.now();
     const parts = [];
     const p = this.data.profile || createEmptyProfile();
@@ -547,9 +553,19 @@ class AIMemoryStore {
     if (p.preferences?.length) parts.push("喜好=" + p.preferences.slice(-3).join("、"));
     if (p.aboutMe) parts.push(`近况=${p.aboutMe}`);
 
-    const activeNotes = this.data.careNotes.filter((n) => !this.isExpired(n.updatedAt || n.at, nowMs));
-    if (activeNotes.length) {
-      parts.push("记住=" + activeNotes.slice(-2).map((n) => n.text).join("、"));
+    if (includeCareNotes) {
+      const lateNightNow = isLateNightHour(new Date(nowMs));
+      const activeNotes = this.data.careNotes.filter((n) => {
+        const ts = n.updatedAt || n.at;
+        if (this.isExpired(ts, nowMs)) return false;
+        if (n.key === "late-night-habit" && !lateNightNow && ts > 0 && nowMs - ts > LATE_NIGHT_DIGEST_TTL_MS) {
+          return false;
+        }
+        return true;
+      });
+      if (activeNotes.length) {
+        parts.push("记住=" + activeNotes.slice(-2).map((n) => n.text).join("、"));
+      }
     }
     if (includeTopics) {
       const activeTopics = this.data.recentTopics.filter((t) => !this.isExpired(t.updatedAt || t.at, nowMs));
@@ -690,6 +706,7 @@ module.exports = {
   CareMonitor,
   MEMORY_SCHEMA_VERSION,
   MEMORY_TTL_MS,
+  DIALOG_TTL_MS,
   isLateNightHour,
   lateNightCycleKey,
   cleanMemoryText,

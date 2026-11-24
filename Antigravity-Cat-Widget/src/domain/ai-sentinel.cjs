@@ -334,7 +334,7 @@ function formatMoodContextParts(moodSnapshot) {
 
 function tryLocalFastReply(
   userQuestion = "",
-  { now = Date.now(), lowestQuota = null, quotaWindows = null, moodSnapshot = null, callMe = "" } = {}
+  { now = Date.now(), lowestQuota = null, quotaWindows = null, moodSnapshot = null, callMe = "", petName = "小猫" } = {}
 ) {
   const q = String(userQuestion || "").trim();
   if (!q || q.length > 48) return null;
@@ -467,8 +467,9 @@ function tryLocalFastReply(
         localFastReply: true,
       };
     }
+    const displayPet = String(petName || "小猫").trim() || "小猫";
     return {
-      text: "本喵是“星语”，守在你 IDE 旁的星空紫耳猫娘！可查额度、设纯本地闹钟，开 AI 后还能陪你聊代码~",
+      text: `本喵是守在你 IDE 旁的星空紫耳${displayPet}！可查额度、设纯本地闹钟，开聊天后还能陪你唠嗑写代码~`,
       mood: "proud",
       cues: [{ charOffset: 0, act: "proud" }],
       localFastReply: true,
@@ -498,6 +499,7 @@ function buildCompactContext({
   screenMeta = {},
   lowestQuota = null,
   awayInfo = null,
+  awayAngle = "",
   careInfo = null,
   moodSnapshot = null,
   memoryDigest = "",
@@ -559,6 +561,9 @@ function buildCompactContext({
     const awayTag = effKind && effKind !== "unknown" ? `${awayMeta.app}(${effKind})` : awayMeta.app;
     parts.push(`离开期间去看了=${[awayTag, awayMeta.title].filter(Boolean).join(" - ")}`);
   }
+  if (trigger === "away-nudge" && awayAngle) {
+    parts.push(`欢迎切入点=${String(awayAngle).trim().slice(0, 36)}`);
+  }
   if (memoryDigest) parts.push(`陪伴记忆=${memoryDigest}`);
   if (isWorkTrigger) {
     if (contextSummary.userTopic) parts.push(`主人IDE任务=${contextSummary.userTopic}`);
@@ -568,7 +573,9 @@ function buildCompactContext({
   if ((trigger === "quota-low" || isWorkTrigger) && typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) {
     parts.push(`最低额度=${Math.round(lowestQuota)}%`);
   }
-  if ((isWorkTrigger || trigger === "away-nudge" || trigger === "app-switch-tease") && (screenMeta?.app || screenMeta?.title)) {
+  const skipStaticHostWindow =
+    trigger === "away-nudge" && String(screenMeta?.app || "").toLowerCase().includes("antigravity");
+  if (!skipStaticHostWindow && (isWorkTrigger || trigger === "away-nudge" || trigger === "app-switch-tease") && (screenMeta?.app || screenMeta?.title)) {
     const curKind = screenMeta.activityKind || screenMeta.appKind;
     const appTag = curKind && curKind !== "unknown" ? `${screenMeta.app}(${curKind})` : screenMeta.app;
     parts.push(`当前窗口=${[appTag, screenMeta.title].filter(Boolean).join(" - ")}`);

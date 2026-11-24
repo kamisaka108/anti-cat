@@ -68,4 +68,9 @@ contextBridge.exposeInMainWorld("widgetApi", {
     ipcRenderer.on("widget:force-repaint", h);
     return () => ipcRenderer.removeListener("widget:force-repaint", h);
   },
+  onPointerLeft: (callback) => {
+    const h = () => callback();
+    ipcRenderer.on("widget:pointer-left", h);
+    return () => ipcRenderer.removeListener("widget:pointer-left", h);
+  },
 });

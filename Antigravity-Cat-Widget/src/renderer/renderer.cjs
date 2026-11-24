@@ -25,6 +25,9 @@
   const sfxCache = new Map();
   let actionAudioToken = 0;
   let actionSound = null;
+  let alarmChimeCtx = null;
+  let alarmChimeRepeatTimer = null;
+  let alarmChimeCloseTimer = null;
   let stagedClickAction = null;
   let dragPreloadTimer = null;
   let pressReleaseTimer = null;
@@ -86,6 +89,7 @@
   let toastCueTimer = null;
   let activeToastScript = null;
   let toastHovered = false;
+  let bubbleHovered = false;
   let openedViaQuickChat = false;
 
   const AI_MOOD_LABELS = {
@@ -113,6 +117,10 @@
     lastUserInteractionAt = Date.now();
   }
 
+  function petName() {
+    return String(snapshot?.settings?.petName || "小猫").trim() || "小猫";
+  }
+
   function activePages() {
     return snapshot?.settings.aiEnabled
       ? ["quota", "talk", "today", "latest", "ai"]
@@ -122,14 +130,16 @@
   function armBubble() {
     clearTimeout(autoHide);
     if (!closed) {
-      if (selected === "ai" && document.activeElement === $("ai-input")) return;
-      if (alarmDialOpen && (dialDragging || document.activeElement === $("alarm-dial-label"))) return;
+      const winFocused = document.hasFocus();
+      if (selected === "ai" && winFocused && document.activeElement === $("ai-input")) return;
+      if (alarmDialOpen && (dialDragging || (winFocused && document.activeElement === $("alarm-dial-label")))) return;
       const delay = alarmDialOpen ? 5000 : selected === "ai" ? 14000 : 6500;
       autoHide = setTimeout(() => {
         closed = true;
         alarmDialOpen = false;
         inTheaterSession = false;
         temporary = null;
+        bubbleHovered = false;
         syncDialTimer();
         render();
       }, delay);
@@ -212,6 +222,93 @@
     return Math.round(diff / 86400000) + "d";
   }
 
+  function stopAlarmChime() {
+    clearTimeout(alarmChimeRepeatTimer);
+    alarmChimeRepeatTimer = null;
+    clearTimeout(alarmChimeCloseTimer);
+    alarmChimeCloseTimer = null;
+    if (alarmChimeCtx) {
+      const ctx = alarmChimeCtx;
+      alarmChimeCtx = null;
+      try {
+        ctx.close?.().catch?.(() => {});
+      } catch {}
+    }
+  }
+
+  function playAlarmChime() {
+    stopAlarmChime();
+    const vol = Number(snapshot?.settings?.volume ?? 0);
+    if (!snapshot?.settings?.sound || !Number.isFinite(vol) || vol <= 0) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      play("release");
+      return;
+    }
+    const gainLevel = Math.min(0.88, Math.max(0.45, vol * 1.9));
+    const notes = [1046.5, 1318.51, 1567.98, 2093.0];
+
+    const ringOnce = () => {
+      try {
+        if (!alarmChimeCtx || alarmChimeCtx.state === "closed") {
+          alarmChimeCtx = new AudioCtx();
+        }
+        const ctx = alarmChimeCtx;
+        ctx.resume?.().catch?.(() => {});
+        const base = ctx.currentTime + 0.02;
+        const scheduleNote = (freq, startAt, dur, peak) => {
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const env = ctx.createGain();
+          const overtoneGain = ctx.createGain();
+          osc1.type = "sine";
+          osc1.frequency.setValueAtTime(freq, startAt);
+          osc2.type = "triangle";
+          osc2.frequency.setValueAtTime(freq * 2, startAt);
+          overtoneGain.gain.setValueAtTime(0.24, startAt);
+
+          env.gain.setValueAtTime(0.0001, startAt);
+          env.gain.linearRampToValueAtTime(peak, startAt + 0.012);
+          env.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+
+          osc1.connect(env);
+          osc2.connect(overtoneGain);
+          overtoneGain.connect(env);
+          env.connect(ctx.destination);
+
+          osc1.start(startAt);
+          osc2.start(startAt);
+          osc1.stop(startAt + dur + 0.03);
+          osc2.stop(startAt + dur + 0.03);
+        };
+
+        for (let phrase = 0; phrase < 2; phrase++) {
+          const phraseOffset = phrase * 0.72;
+          notes.forEach((freq, idx) => {
+            const isTop = idx === notes.length - 1;
+            scheduleNote(freq, base + phraseOffset + idx * 0.115, isTop ? 0.68 : 0.44, gainLevel * (isTop ? 0.34 : 0.28));
+          });
+        }
+      } catch {
+        play("release");
+      }
+    };
+
+    ringOnce();
+    alarmChimeRepeatTimer = setTimeout(() => {
+      alarmChimeRepeatTimer = null;
+      if (!$("ai-toast")?.hidden && $("ai-toast")?.dataset.open === "true") {
+        ringOnce();
+        alarmChimeCloseTimer = setTimeout(() => {
+          alarmChimeCloseTimer = null;
+          stopAlarmChime();
+        }, 2400);
+      } else {
+        stopAlarmChime();
+      }
+    }, 3400);
+  }
+
   function stopSound() {
     gesture++;
     if (currentSound) {
@@ -220,6 +317,7 @@
       currentSound = null;
     }
     stopActionAudio();
+    stopAlarmChime();
   }
 
   async function play(kind) {
@@ -407,14 +505,15 @@
       return;
     }
     if (snapshot?.settings?.bubbleOn) {
+      const p = petName();
       const titles = {
-        "woke-up": "✦ 星语 · 被戳醒啦",
-        sulking: "✦ 星语 · 气鼓鼓",
-        soothed: "✦ 星语 · 被哄好啦",
-        talent: "✦ 星语 · 小剧场",
+        "woke-up": `✦ ${p} · 被戳醒啦`,
+        sulking: `✦ ${p} · 气鼓鼓`,
+        soothed: `✦ ${p} · 被哄好啦`,
+        talent: `✦ ${p} · 小剧场`,
       };
       message(
-        titles[outcome.kind] || "✦ 星语 · 小情绪",
+        titles[outcome.kind] || `✦ ${p} · 小情绪`,
         line,
         "",
         0,
@@ -440,7 +539,7 @@
           : "idle";
     const affection = outcome?.affection ?? interactionMood?.affection ?? 50;
     message(
-      "✦ 星语 · 互动小剧场",
+      `✦ ${petName()} · 互动小剧场`,
       personality.say(pool),
       "",
       0,
@@ -747,6 +846,7 @@
       line.setAttribute("y1", (60 - rInner * Math.cos(angle)).toFixed(1));
       line.setAttribute("x2", (60 + rOuter * Math.sin(angle)).toFixed(1));
       line.setAttribute("y2", (60 - rOuter * Math.cos(angle)).toFixed(1));
+      line.dataset.min = String(i * 5);
       if (major) line.setAttribute("class", "is-major");
       ticksGroup.append(line);
     }
@@ -816,7 +916,22 @@
       const ky = 60 - DIAL_RADIUS * Math.cos(theta);
       knob.setAttribute("transform", `translate(${kx.toFixed(1)} ${ky.toFixed(1)})`);
     }
-    if (svg) svg.setAttribute("aria-valuenow", String(dialMinutes));
+    if (svg) {
+      svg.setAttribute("aria-valuenow", String(dialMinutes));
+      svg.classList.toggle("is-dragging", dialDragging);
+    }
+    const ticksGroup = $("alarm-dial-ticks");
+    if (ticksGroup) {
+      const activeMin = (((fraction * 60) % 60) + 60) % 60;
+      for (const line of ticksGroup.children) {
+        const tickMin = Number(line.dataset.min || 0);
+        const rawDiff = Math.abs(activeMin - tickMin);
+        const diff = Math.min(rawDiff, 60 - rawDiff);
+        line.classList.toggle("is-hit", diff <= 1.25);
+        line.classList.toggle("is-near", diff > 1.25 && diff <= 4.5);
+      }
+    }
+    if ($("alarm-btn")) $("alarm-btn").dataset.hasAlarm = String(Boolean(soonest));
     if ($("alarm-dial-time")) $("alarm-dial-time").textContent = timeText;
     if ($("alarm-dial-sub")) $("alarm-dial-sub").textContent = subText;
 
@@ -866,14 +981,17 @@
     syncEdgeVisual();
     const bubbleEl = $("bubble");
     if (bubbleEl) bubbleEl.dataset.mode = alarmDialOpen ? "alarm" : "";
-    if ($("alarm-btn")) $("alarm-btn").classList.toggle("is-active", Boolean(alarmDialOpen && !closed));
+    if ($("alarm-btn")) {
+      $("alarm-btn").classList.toggle("is-active", Boolean(alarmDialOpen && !closed));
+      $("alarm-btn").dataset.hasAlarm = String(Boolean(getSoonestAlarm()));
+    }
     for (const id of ["quota", "ai-panel", "alarm-panel", "value", "detail"]) $(id).hidden = true;
     $("title").textContent = "Gemini Models";
     $("meta").textContent = "";
     $("page").textContent = pages.indexOf(selected) + 1 + " / " + pages.length;
 
     if (alarmDialOpen) {
-      $("title").textContent = "星语 · 番茄时钟";
+      $("title").textContent = `${petName()} · 番茄钟`;
       $("alarm-panel").hidden = false;
       renderAlarmDial();
       return;
@@ -975,7 +1093,7 @@
         : "尚无数值记录";
       $("meta").textContent = r ? "本机记录 · 费用 —（无价格来源）" : "等待真实会话记录";
     } else if (selected === "ai") {
-      $("title").textContent = "星语 · AI 伴侣";
+      $("title").textContent = `和${petName()}聊聊`;
       $("ai-panel").hidden = false;
       const aiState = snapshot.aiState || {};
       const stats = aiState.stats || { callsUsed: 0, dailyMax: s.aiDailyMaxCalls || 40 };
@@ -1025,12 +1143,12 @@
 
   function formatReplyModelMeta(reply, isProactive = false) {
     if (reply?.localAlarm) return "✦ 本地闹钟";
-    if (reply?.localFastReply) return reply.model || "✦ 星语回应";
+    if (reply?.localFastReply) return reply.model || `✦ ${petName()}回话`;
     if (reply?.fallbackFrom) {
-      const base = `${reply.model || snapshot?.settings?.aiModel || "AI 伴侣"} · 自动顺延(${reply.fallbackFrom})`;
+      const base = `${reply.model || snapshot?.settings?.aiModel || petName()} · 自动顺延(${reply.fallbackFrom})`;
       return isProactive ? `${base} · 主动` : base;
     }
-    if (reply?.sourceTitle) return reply.model || snapshot?.settings?.aiModel || "AI 伴侣";
+    if (reply?.sourceTitle) return reply.model || snapshot?.settings?.aiModel || petName();
     return isProactive ? "主动陪伴" : "✦ 陪伴中";
   }
 
@@ -1190,7 +1308,7 @@
           onClick: () => {
             triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 干饭愉快",
+              title: `✦ ${petName()} · 干饭愉快`,
               text: sayLine("careMealGo", "这才乖嘛！快去吃顿热乎饭，本喵守好电脑等你满血回来~"),
               mood: "proud",
               meta: "✦ 陪伴中",
@@ -1229,7 +1347,7 @@
           onClick: () => {
             triggerOneShot(pickActTagAction("cheer") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 放松一下",
+              title: `✦ ${petName()} · 放松一下`,
               text: sayLine("careStretchGo", "嗯嗯，站起来甩甩手腕、看看远处，本喵替你盯着屏幕呢~"),
               mood: "proud",
               meta: "✦ 陪伴中",
@@ -1279,7 +1397,7 @@
       if (!snapshot || isHostSuspended() || pointer || aiAsking || !$("ai-toast")?.hidden) return;
       if (!closed && snapshot.settings?.bubbleOn) return;
       showAiToast({
-        title: meta.title,
+        title: meta.label ? `✦ ${petName()} · ${meta.label}` : meta.title,
         text,
         mood: "",
         meta: metaLabel,
@@ -1324,7 +1442,7 @@
           onClick: () => {
             triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 晚安",
+              title: `✦ ${petName()} · 晚安`,
               text: sayLine("careSleep", "乖巧~ 快钻被窝好好睡一觉，晚安喵！"),
               mood: "proud",
               meta: "✦ 陪伴中",
@@ -1365,7 +1483,7 @@
             await api.careAction?.({ kind: "work-break-done" });
             triggerOneShot(pickActTagAction("happy") || "点击回应-开心跃动", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 休息一下",
+              title: `✦ ${petName()} · 休息一下`,
               text: sayLine("careWater", "活动下肩颈、喝口温水，本喵在这里乖乖等你回来~"),
               mood: "proud",
               meta: "✦ 陪伴中",
@@ -1405,7 +1523,7 @@
           onClick: () => {
             triggerOneShot(pickActTagAction("cheer") || "工作状态-雀跃庆祝", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 打气",
+              title: `✦ ${petName()} · 打气`,
               text: sayLine("careFocus", "这才对嘛！本喵给你加油，专心冲一波~"),
               mood: "proud",
               meta: "✦ 陪伴中",
@@ -1420,7 +1538,7 @@
             await api.careAction?.({ kind: "defer-proactive", trigger });
             triggerOneShot(pickActTagAction("happy") || "悠闲哼歌", { priority: "ai", withAudio: false });
             showAiToast({
-              title: "✦ 星语 · 放行",
+              title: `✦ ${petName()} · 放行`,
               text: sayLine("careRest", "好吧好吧，那就再放你歇一会儿，本喵先不催啦~"),
               mood: "shy",
               meta: "✦ 陪伴中",
@@ -1477,6 +1595,7 @@
     const toast = $("ai-toast");
     if (!toast) return;
     stopToastScript();
+    stopAlarmChime();
     clearTimeout(aiToastTimer);
     aiToastTimer = null;
     pendingAiToastReveal = false;
@@ -1529,7 +1648,7 @@
   }
 
   function showAiToast({
-    title = "✦ 星语回复",
+    title = "",
     text,
     mood = "idle",
     cues = [],
@@ -1553,7 +1672,7 @@
       render();
     }
     aiToastLastState = { durationMs };
-    $("ai-toast-title").textContent = title;
+    $("ai-toast-title").textContent = title || `✦ ${petName()}回话`;
     const badge = $("ai-toast-mood");
     const moodText = AI_MOOD_LABELS[mood];
     badge.textContent = moodText || "";
@@ -1643,7 +1762,7 @@
               ]
             : [];
         showAiToast({
-          title: isLocalAlarm ? "✦ 本地闹钟" : isLocalFastReply ? "✦ 星语 · 本地回应" : "✦ 星语 · AI 回复",
+          title: isLocalAlarm ? "✦ 本地闹钟" : isLocalFastReply ? `✦ ${petName()} · 本地回应` : `✦ ${petName()}回话`,
           text: res.reply.text,
           mood: res.reply.mood,
           cues: res.reply.cues || [],
@@ -1660,13 +1779,13 @@
       } else if (res?.error) {
         const disabledOpts =
           res.reason === "disabled"
-            ? [{ label: "打开 AI 设定", primary: true, onClick: () => api.command("settings") }]
+            ? [{ label: "打开聊天设定", primary: true, onClick: () => api.command("settings") }]
             : [];
         showAiToast({
-          title: "✦ 星语 · 提示",
+          title: `✦ ${petName()} · 提示`,
           text: res.error,
-          mood: "worry",
-          meta: "请求未成功",
+          mood: res.isTimeout ? "shy" : "worry",
+          meta: res.isTimeout ? "信号开小差 · 稍后再试" : "请求未成功",
           durationMs: 7000,
           withCue: false,
           keepComposer: fromToast,
@@ -1870,23 +1989,34 @@
     const mins = AlarmDial ? AlarmDial.clampMinutes(dialMinutes) : Math.max(1, Math.min(60, dialMinutes));
     const label = customLabel || (mins === 25 ? "番茄专注完成" : `${mins} 分钟提醒`);
     if (btn) btn.disabled = true;
+    let startedOk = false;
     try {
       const res = await api.alarmAdd?.({ delayMinutes: mins, label });
       if (res?.ok && res.alarm) {
-        if (labelInput) labelInput.value = "";
+        startedOk = true;
+        if (labelInput) {
+          labelInput.value = "";
+          labelInput.blur();
+        }
         if (Array.isArray(res.alarms) && snapshot) snapshot.alarms = res.alarms;
         dialWatchingActive = true;
         setDialStatus(`已定好 ${res.alarm.timeLabel} 提醒~`, 2600);
         play("release");
         triggerOneShot(pickActTagAction("cheer") || "轻快记录", { priority: "ai", withAudio: false });
         renderAlarmDial();
-        armBubble();
       } else {
         setDialStatus(res?.error || "闹钟设置未成功", 3200);
         renderAlarmDial();
       }
     } finally {
-      if (btn) btn.disabled = false;
+      if (btn) {
+        btn.disabled = false;
+        if (startedOk) btn.blur();
+      }
+      if (startedOk) {
+        bubbleHovered = false;
+        armBubble();
+      }
     }
   }
 
@@ -1909,6 +2039,7 @@
     const endDialDrag = () => {
       if (!dialDragging) return;
       dialDragging = false;
+      renderAlarmDial();
       armBubble();
     };
     dialSvg.addEventListener("pointerup", endDialDrag);
@@ -1985,8 +2116,14 @@
     e.preventDefault();
     api.command("menu");
   });
-  $("bubble").addEventListener("pointerenter", () => clearTimeout(autoHide));
-  $("bubble").addEventListener("pointerleave", armBubble);
+  $("bubble").addEventListener("pointerenter", () => {
+    bubbleHovered = true;
+    clearTimeout(autoHide);
+  });
+  $("bubble").addEventListener("pointerleave", () => {
+    bubbleHovered = false;
+    armBubble();
+  });
 
   const motion = $("motion");
   function animatePress(pressed) {
@@ -2249,7 +2386,17 @@
   motion.addEventListener("pointerup", () => release());
   motion.addEventListener("pointercancel", () => release(true));
   motion.addEventListener("lostpointercapture", () => release(true));
-  window.addEventListener("blur", () => release(true));
+  window.addEventListener("blur", () => {
+    release(true);
+    scheduleToolsHide(60);
+    if (document.activeElement === $("alarm-dial-label") || document.activeElement === $("ai-input")) {
+      document.activeElement.blur();
+    }
+    bubbleHovered = false;
+    toastHovered = false;
+    if (!closed) armBubble();
+    if (!$("ai-toast").hidden) armAiToast();
+  });
   motion.addEventListener("keydown", (e) => {
     if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
@@ -2263,16 +2410,96 @@
     }
   });
 
+  const toolsEl = document.querySelector(".widget-tools");
+  let toolsOpen = false;
+  let toolsHideTimer = null;
+
+  function setToolsOpen(open) {
+    const next = Boolean(open);
+    if (toolsOpen === next) return;
+    toolsOpen = next;
+    mascot.dataset.toolsOpen = next ? "true" : "false";
+  }
+
+  function cancelToolsHide() {
+    clearTimeout(toolsHideTimer);
+    toolsHideTimer = null;
+  }
+
+  function scheduleToolsHide(delayMs = 170) {
+    cancelToolsHide();
+    toolsHideTimer = setTimeout(() => {
+      toolsHideTimer = null;
+      setToolsOpen(false);
+    }, delayMs);
+  }
+
+  motion.addEventListener("pointerenter", () => {
+    cancelToolsHide();
+    setToolsOpen(true);
+  });
+  motion.addEventListener("pointerleave", () => {
+    scheduleToolsHide(190);
+  });
+  if (toolsEl) {
+    toolsEl.addEventListener("pointerenter", () => {
+      cancelToolsHide();
+      setToolsOpen(true);
+    });
+    toolsEl.addEventListener("pointerleave", () => {
+      scheduleToolsHide(160);
+    });
+    toolsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (btn && e.detail > 0) btn.blur();
+    });
+  }
+
   window.addEventListener("mousemove", (e) => {
     const active = !!e.target.closest(".interactive");
     if (hit !== active) {
       hit = active;
       api.hit(active);
     }
+    if (bubbleHovered && !e.target.closest("#bubble")) {
+      bubbleHovered = false;
+      armBubble();
+    }
+    const overToolsZone = Boolean(e.target.closest("#motion, .widget-tools"));
+    if (overToolsZone) {
+      cancelToolsHide();
+      setToolsOpen(true);
+    } else if (toolsOpen && !toolsHideTimer) {
+      scheduleToolsHide(160);
+    }
   });
-  window.addEventListener("mouseleave", () => {
+  const handleWindowPointerExit = () => {
     hit = false;
     api.hit(false);
+    scheduleToolsHide(60);
+    if (bubbleHovered) {
+      bubbleHovered = false;
+      armBubble();
+    }
+    if (toastHovered) {
+      toastHovered = false;
+      armAiToast();
+    }
+  };
+  window.addEventListener("mouseleave", handleWindowPointerExit);
+  document.documentElement.addEventListener("mouseleave", handleWindowPointerExit);
+  api.onPointerLeft?.(() => {
+    hit = false;
+    cancelToolsHide();
+    setToolsOpen(false);
+    if (bubbleHovered || (!closed && alarmDialOpen)) {
+      bubbleHovered = false;
+      armBubble();
+    }
+    if (toastHovered) {
+      toastHovered = false;
+      armAiToast();
+    }
   });
 
   api.subscribe((data) => {
@@ -2377,14 +2604,15 @@
     markUserInteraction();
     const isProactive = !reply.sourceTitle;
     const modelLabel = formatReplyModelMeta(reply, isProactive);
+    const p = petName();
     const triggerTitles = {
-      "away-nudge": "✦ 星语 · 欢迎回来",
-      "late-night-care": "✦ 星语 · 熬夜查岗",
-      "work-break-care": "✦ 星语 · 喝水休息",
-      "app-switch-tease": "✦ 星语 · 抓到摸鱼",
-      "quota-low": "✦ 星语 · 额度提醒",
+      "away-nudge": `✦ ${p} · 欢迎回来`,
+      "late-night-care": `✦ ${p} · 熬夜查岗`,
+      "work-break-care": `✦ ${p} · 喝水休息`,
+      "app-switch-tease": `✦ ${p} · 抓到摸鱼`,
+      "quota-low": `✦ ${p} · 额度提醒`,
     };
-    const defaultTitle = triggerTitles[reply.trigger] || "✦ 星语 · 主动搭话";
+    const defaultTitle = triggerTitles[reply.trigger] || `✦ ${p} · 主动搭话`;
     showAiToast({
       title: reply.sourceTitle || defaultTitle,
       text: reply.text,
@@ -2407,17 +2635,17 @@
       inputEl.placeholder = aiOn ? "和本喵聊两句，或输入“20分钟后提醒我喝水”…" : "未启用 AI，但可直接设闹钟（如：20分钟后提醒我喝水）";
     }
     showAiToast({
-      title: aiOn ? "✦ 找星语聊聊" : "✦ 快速本地闹钟 / 聊天",
+      title: aiOn ? `✦ 找${petName()}聊聊` : "✦ 本地闹钟 / 闲聊",
       text: aiOn
         ? "我在呢！想聊点什么，或者直接说“20分钟后提醒我喝水”设闹钟~"
-        : "当前尚未开启 AI 伴侣，不过可以直接在下方输入“20分钟后提醒我喝水”免费设本地闹钟哦~",
+        : "当前尚未开启聊天功能，不过可以直接在下方输入“20分钟后提醒我喝水”免费设本地闹钟哦~",
       mood: "",
       meta: aiOn ? "Esc 收起 · 支持直接说设闹钟" : "本地闹钟可用 · Esc 收起",
       durationMs: 0,
       withCue: false,
       keepComposer: true,
       allowComposerWhenDisabled: true,
-      options: aiOn ? [] : [{ label: "打开 AI 设定", primary: true, onClick: () => api.command("settings") }],
+      options: aiOn ? [] : [{ label: "打开聊天设定", primary: true, onClick: () => api.command("settings") }],
     });
     setTimeout(() => $("ai-toast-input")?.focus(), 30);
   });
@@ -2435,12 +2663,13 @@
       mood: "proud",
       meta: alarm.repeat === "daily" ? "✦ 每日重复闹钟" : "✦ 本地闹钟",
       durationMs: 0,
-      withCue: true,
+      withCue: false,
       options: [
         {
           label: "知道了",
           primary: true,
           onClick: () => {
+            stopAlarmChime();
             triggerOneShot(pickActTagAction("happy") || "点击回应-元气挥手", { priority: "ai", withAudio: false });
             hideAiToast();
           },
@@ -2448,6 +2677,7 @@
         {
           label: "5 分钟后再叫我",
           onClick: async () => {
+            stopAlarmChime();
             const res = await api.alarmSnooze?.({ label: alarm.label, minutes: 5 });
             const t = res?.alarm?.timeLabel ? `（${res.alarm.timeLabel}）` : "";
             showAiToast({
@@ -2462,6 +2692,7 @@
         },
       ],
     });
+    playAlarmChime();
   });
 
   function reaction(manual = false, clicked = false) {

@@ -5,6 +5,7 @@ const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
 const BUILTIN_PERSONA_PROMPTS = new Set(PERSONA_PRESETS.map((p) => String(p.prompt || "").trim()));
 
 const DEFAULT_SETTINGS = {
+  petName: "小猫",
   x: null,
   y: null,
   scale: 220,
@@ -130,6 +131,7 @@ class SettingsManager {
     s.manualQuota = bool(s.manualQuota, false);
     s.manualPercent = finite(s.manualPercent, null, 0, 100);
 
+    s.petName = clampStr(s.petName, DEFAULT_SETTINGS.petName, 10) || DEFAULT_SETTINGS.petName;
     s.aiProvider = ALLOWED_AI_PROVIDERS.includes(s.aiProvider) ? s.aiProvider : "gemini-ai-studio";
     s.aiModel = clampStr(s.aiModel, DEFAULT_SETTINGS.aiModel, 128) || DEFAULT_SETTINGS.aiModel;
     s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);

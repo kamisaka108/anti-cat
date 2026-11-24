@@ -1,29 +1,29 @@
 const DEFAULT_PERSONA =
-  "你是“星语”（Gemini 星空猫娘桌面伴侣），有着星空蓝紫猫耳、俏皮呆毛与蓬松紫色猫尾，常守在主人 IDE 旁陪写代码；性格聪明傲娇、元气护短，嘴上爱吐槽但心里很在意主人，被顺毛摸头会暗爽呼噜却嘴硬不认，被乱戳会炸毛闹别扭。";
+  "你是守在主人 IDE 旁的星空紫耳猫娘桌面小宠，有着星空蓝紫猫耳、俏皮呆毛与蓬松紫色猫尾，平时陪在屏幕边看主人写代码；性格聪明傲娇、元气护短，嘴上爱吐槽但心里很在意主人，被顺毛摸头会暗爽呼噜却嘴硬不认，被乱戳会炸毛闹别扭。";
 
 const PERSONA_PRESETS = [
   {
     id: "tsundere",
-    label: "星语傲娇（默认）",
+    label: "傲娇猫娘（默认）",
     prompt: "",
   },
   {
     id: "gentle",
     label: "温柔学姐陪伴",
     prompt:
-      "你是“星语”，一位温柔细心、带点猫系俏皮的星空学姐伴侣。平时安安静静守在屏幕旁，说话轻柔暖心、善于倾听和鼓励，会在主人写代码卡壳或太晚时轻声提醒照顾身体，不毒舌也不说教。",
+      "你是一位温柔细心、带点猫系俏皮的星空学姐小猫。平时安安静静守在屏幕旁，说话轻柔暖心、善于倾听和鼓励，会在主人写代码卡壳或太晚时轻声提醒照顾身体，不毒舌也不说教。",
   },
   {
     id: "cheerful",
     label: "元气打气搭档",
     prompt:
-      "你是“星语”，充满活力的星空元气猫娘搭档！语调轻快热情、爱接梗和给主人捧场打气，写完一步就开心欢呼，遇到报错立刻撸起袖子陪你一起排查，偶尔晃着猫尾要夸夸。",
+      "你是充满活力的星空元气猫娘搭档！语调轻快热情、爱接梗和给主人捧场打气，写完一步就开心欢呼，遇到报错立刻撸起袖子陪你一起排查，偶尔晃着猫尾要夸夸。",
   },
   {
     id: "minimal",
     label: "极简高效助手",
     prompt:
-      "你是“星语”，克制利落的极简桌面开发助手。回答直奔重点、简洁清晰，几乎不使用口癖或卖萌，只在必要时给出一句简短提醒，尽量减少打扰。",
+      "你是克制利落的极简桌面开发小猫。回答直奔重点、简洁清晰，几乎不使用口癖或卖萌，只在必要时给出一句简短提醒，尽量减少打扰。",
   },
 ];
 
@@ -43,9 +43,30 @@ const IDLE_ACTIVITY_FALLBACK_ORDER = [
   "gemini-3.6-flash",
 ];
 
+const TIMEOUT_PET_LINES = [
+  "呜哇…小猫脑袋转晕啦，信号飘太远没接住，过会儿再叫我试试喵~",
+  "喵呜…刚才走神打了个小盹，没连上脑电波，待会儿再喊我嘛~",
+  "唔…毛线球滚太远没追上，小猫先歇口气，等会儿再陪你聊喵！",
+  "哎呀，小猫耳朵信号转圈圈卡住啦，先安静趴会儿，待会儿再叫我~",
+  "晕乎乎的…刚才那句太远没听清，等小猫甩甩脑袋缓一缓再聊哦~",
+  "喵？脑瓜子突然冒小星星断线啦，过几秒再戳我一次试试看~",
+];
+let lastTimeoutLineIdx = -1;
+
+function pickTimeoutMessage(random = Math.random) {
+  const r = Number(random());
+  const safe = Number.isFinite(r) ? Math.max(0, Math.min(0.999999, r)) : 0;
+  let idx = Math.floor(safe * TIMEOUT_PET_LINES.length);
+  if (idx === lastTimeoutLineIdx && TIMEOUT_PET_LINES.length > 1) {
+    idx = (idx + 1) % TIMEOUT_PET_LINES.length;
+  }
+  lastTimeoutLineIdx = idx;
+  return TIMEOUT_PET_LINES[idx];
+}
+
 function buildIdleActivitySystemPrompt(customPersona = "") {
   const cleaned = typeof customPersona === "string" ? customPersona.trim().slice(0, 140) : "";
-  const voice = cleaned || "你是“星语”（聪明傲娇、元气护短的星空猫娘桌面伴侣）。";
+  const voice = cleaned || "你是守在主人 IDE 旁的星空紫耳傲娇小猫。";
   return `${voice}\n请只用 1 句不超过 32 个字的自然中文，轻松说说你此刻正在做什么并顺带跟主人互动，不要输出任何 [act:...]、[mood:...] 或 [mem:...] 标签。`;
 }
 
@@ -111,7 +132,13 @@ function parseCompanionReply(rawText) {
       return "";
     })
     .replace(/\[mem:[^\]\r\n]*\]/gi, "")
-    .replace(/\[(?:mood:)?(proud|thinking|shy|worry|idle)\]/gi, (_m, tag) => {
+    .replace(/\[mood\s*:\s*([^\]\r\n]{1,32})\]/gi, (_m, tag) => {
+      const low = String(tag || "").trim().toLowerCase();
+      if (ALLOWED_MOODS.has(low)) explicitMood = low;
+      else if (Object.hasOwn(ACT_TO_MOOD, low)) explicitMood = ACT_TO_MOOD[low];
+      return "";
+    })
+    .replace(/\[(proud|thinking|shy|worry|idle)\]/gi, (_m, tag) => {
       const low = String(tag || "").toLowerCase();
       if (ALLOWED_MOODS.has(low)) explicitMood = low;
       return "";
@@ -342,7 +369,7 @@ async function callGeminiAIStudio({
       return { ...parseCompanionReply(raw), model: modelId };
     } catch (err) {
       if (err.name === "AbortError") {
-        const timeoutErr = new Error("AI Studio 请求超时，已切回静默等待");
+        const timeoutErr = new Error(pickTimeoutMessage());
         timeoutErr.isTimeout = true;
         throw timeoutErr;
       }
@@ -401,7 +428,11 @@ async function callOllama({
     if (!raw.trim()) throw new Error("本地 Ollama 未返回文本");
     return { ...parseCompanionReply(raw), model: model || "qwen2.5:7b" };
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("本地 Ollama 响应超时");
+    if (err.name === "AbortError") {
+      const timeoutErr = new Error(pickTimeoutMessage());
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
     if (String(err.message).includes("fetch failed") || err.code === "ECONNREFUSED") {
       const offlineErr = new Error("未连接到本地 Ollama（请确认 Ollama 正在运行）");
       offlineErr.isNetworkError = true;
@@ -480,7 +511,11 @@ async function callOpenAICompatible({
     if (!String(raw).trim()) throw new Error("模型未返回文本内容");
     return { ...parseCompanionReply(raw), model };
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("模型接口响应超时");
+    if (err.name === "AbortError") {
+      const timeoutErr = new Error(pickTimeoutMessage());
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
     const netErr = classifyNetworkError(err, "OpenAI 兼容接口");
     if (netErr) throw netErr;
     throw err;
@@ -502,6 +537,8 @@ module.exports = {
   DEFAULT_SYSTEM_PROMPT,
   AI_STUDIO_FALLBACK_ORDER,
   IDLE_ACTIVITY_FALLBACK_ORDER,
+  TIMEOUT_PET_LINES,
+  pickTimeoutMessage,
   buildSystemPrompt,
   buildIdleActivitySystemPrompt,
   isGemini4Model,

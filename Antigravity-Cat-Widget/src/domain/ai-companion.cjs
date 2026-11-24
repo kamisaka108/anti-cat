@@ -10,6 +10,16 @@ function isRetryableModelFailure(error) {
   return /\((?:404|429|502|503|504)/.test(String(error?.message || ""));
 }
 
+const MANUAL_HISTORY_TTL_MS = 2 * 3600 * 1000;
+const PROACTIVE_FOLLOWUP_TTL_MS = 15 * 60000;
+const AWAY_NUDGE_ANGLES = [
+  "好奇刚才去忙什么了，轻快迎接回来",
+  "小傲娇嘀咕被晾了一会儿，见到回来又开心",
+  "贴心关心一下眼睛和精神状态，顺口提醒喝水",
+  "软萌求摸头贴贴，撒娇迎接回到桌面",
+  "分享刚才乖乖看家的小日常，欢迎回来",
+];
+
 class AICompanion {
   constructor(options = {}) {
     this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, cooldownPath: options.cooldownPath, now: options.now });
@@ -18,6 +28,9 @@ class AICompanion {
     this.generateFn = options.generateFn || generatePetReply;
     this.busy = false;
     this.history = this.memoryStore ? this.memoryStore.getInitialHistory() : [];
+    this.lastManualAt = this.history.length ? this.sentinel.now() : 0;
+    this.pendingProactiveReply = null;
+    this.awayAngleCursor = 0;
     this.lastReply = null;
     this.lastError = null;
   }
@@ -35,6 +48,8 @@ class AICompanion {
 
   clearMemory() {
     this.history = [];
+    this.lastManualAt = 0;
+    this.pendingProactiveReply = null;
     this.memoryStore?.clear();
   }
 
@@ -85,6 +100,8 @@ class AICompanion {
     try {
       const isWorkTrigger = trigger === "task-complete" || trigger === "task-error";
       const isAppTrigger = trigger === "away-nudge" || trigger === "app-switch-tease";
+      const isAwayNudge = trigger === "away-nudge";
+      const nowMs = this.sentinel.now();
       const manualIntents = isManual ? detectManualIntents(userQuestion) : { wantsWork: false, wantsMemory: false };
       const wantsWorkManual = Boolean(manualIntents.wantsWork);
       const needsScreenMeta = isWorkTrigger || isAppTrigger || wantsWorkManual;
@@ -98,6 +115,7 @@ class AICompanion {
         else if (careInfo?.app && trigger === "app-switch-tease") this.memoryStore.recordAppHabit(careInfo);
       }
 
+      const awayAngle = isAwayNudge ? AWAY_NUDGE_ANGLES[this.awayAngleCursor++ % AWAY_NUDGE_ANGLES.length] : "";
       const compactPrompt = buildCompactContext({
         trigger,
         userQuestion,
@@ -105,16 +123,34 @@ class AICompanion {
         screenMeta,
         lowestQuota,
         awayInfo,
+        awayAngle,
         careInfo,
         moodSnapshot,
         memoryDigest: memoryEnabled
           ? this.memoryStore.formatDigest(200, {
               includeTopics: isWorkTrigger || wantsWorkManual,
-              includeHabits: isAppTrigger,
+              includeHabits: trigger === "app-switch-tease",
+              includeCareNotes: !isAwayNudge,
             })
           : "",
-        now: this.sentinel.now(),
+        now: nowMs,
       });
+
+      let requestHistory = [];
+      if (isManual) {
+        if (this.lastManualAt > 0 && nowMs - this.lastManualAt > MANUAL_HISTORY_TTL_MS) {
+          this.history = [];
+        }
+        requestHistory = [...this.history];
+        if (
+          this.pendingProactiveReply &&
+          this.pendingProactiveReply.text &&
+          nowMs - this.pendingProactiveReply.at <= PROACTIVE_FOLLOWUP_TTL_MS
+        ) {
+          requestHistory.push({ role: "user", text: "（刚才你主动对我说）" });
+          requestHistory.push({ role: "assistant", text: this.pendingProactiveReply.text });
+        }
+      }
 
       this.sentinel.recordCall();
 
@@ -147,7 +183,7 @@ class AICompanion {
             endpoint: settings.aiEndpoint,
             apiKey: settings.aiApiKey,
             userText: compactPrompt,
-            history: [...this.history],
+            history: requestHistory,
             timeoutMs: candidateTimeoutMs,
             // Only do single-attempt upstream call when switching candidates so replies stay snappy.
             maxRetries: hasNext ? 0 : isManual ? 1 : 0,
@@ -176,9 +212,19 @@ class AICompanion {
 
       if (!reply) throw lastFailure || new Error("请求未成功");
 
-      if (!isManual) this.sentinel.markProactiveEvent(trigger);
-      if (userQuestion) this.pushHistory("user", userQuestion);
-      this.pushHistory("assistant", reply.text);
+      if (isManual) {
+        this.pendingProactiveReply = null;
+        this.lastManualAt = this.sentinel.now();
+        if (userQuestion) this.pushHistory("user", userQuestion);
+        this.pushHistory("assistant", reply.text);
+      } else {
+        this.sentinel.markProactiveEvent(trigger);
+        this.pendingProactiveReply = {
+          text: String(reply.text || "").slice(0, 180),
+          trigger,
+          at: this.sentinel.now(),
+        };
+      }
       const savedMemories = [];
       if (memoryEnabled) {
         if (isManual) {
@@ -218,7 +264,13 @@ class AICompanion {
         this.sentinel.applyBackoff(90 * 1000);
       }
       if (isManual) this.lastError = message;
-      return { ok: false, error: message, silent: !isManual, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
+      return {
+        ok: false,
+        error: message,
+        isTimeout: Boolean(error?.isTimeout),
+        silent: !isManual,
+        stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40),
+      };
     } finally {
       this.busy = false;
     }

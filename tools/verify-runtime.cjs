@@ -204,8 +204,8 @@ async function main(){
   await settings.locator("#aiEnabled").check();
   await page.waitForFunction(async()=>(await window.widgetApi.get()).settings.aiEnabled===true);
   if(!(await page.locator("#bubble").isVisible())){await page.locator("#toggle").click({force:true});await page.waitForTimeout(220);}
-  for(let i=0;i<5&&await page.locator("#title").textContent()!=="星语 · AI 伴侣";i++)await page.locator("#next").click();
-  await page.waitForFunction(()=>document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
+  for(let i=0;i<5&&await page.locator("#title").textContent()!=="和小猫聊聊";i++)await page.locator("#next").click();
+  await page.waitForFunction(()=>document.getElementById("title").textContent==="和小猫聊聊"&&!document.getElementById("ai-panel").hidden);
   assert.equal(await page.locator("#page").textContent(),"5 / 5");
   assert.equal(await page.locator("#ai-screen").count(),0,"Screenshot button must be removed cleanly");
   await page.locator("#close").click();await page.waitForTimeout(210);
@@ -229,7 +229,7 @@ async function main(){
   await page.locator("#ai-toast-input").fill("继续说说");
   assert.equal(await page.locator("#ai-toast-input").inputValue(),"继续说说");
   await page.locator("#ai-toast-open").click();
-  await page.waitForFunction(()=>document.getElementById("ai-toast").hidden&&document.getElementById("title").textContent==="星语 · AI 伴侣"&&!document.getElementById("ai-panel").hidden);
+  await page.waitForFunction(()=>document.getElementById("ai-toast").hidden&&document.getElementById("title").textContent==="和小猫聊聊"&&!document.getElementById("ai-panel").hidden);
   await settings.locator("#aiEnabled").uncheck();
   await page.waitForFunction(()=>document.getElementById("page").textContent.endsWith("/ 4")&&document.getElementById("ai-panel").hidden);
   report.checks.push("ai-companion-bubble-page-unlocks-when-enabled-and-hides-cleanly","ai-side-toast-popup-bounds-and-reopen-ai-page");

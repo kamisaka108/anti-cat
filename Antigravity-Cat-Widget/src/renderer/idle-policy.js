@@ -203,7 +203,8 @@
       return {
         group: "morningRoutine",
         linePool: "morningRoutine",
-        title: "✦ 星语 · 晨间起居",
+        label: "晨间起居",
+        title: "✦ 小猫 · 晨间起居",
         needsTime: true,
         carePreset: null,
         sampleRate: 1.0,
@@ -213,7 +214,8 @@
       return {
         group: "mealtime",
         linePool: "mealtime",
-        title: "✦ 星语 · 干饭实况",
+        label: "干饭实况",
+        title: "✦ 小猫 · 干饭实况",
         needsTime: true,
         carePreset: "mealtime",
         sampleRate: 1.0,
@@ -223,7 +225,8 @@
       return {
         group: "sleepy",
         linePool: "sleepyRoutine",
-        title: "✦ 星语 · 伸个懒腰",
+        label: "伸个懒腰",
+        title: "✦ 小猫 · 伸个懒腰",
         needsTime: true,
         carePreset: "sleepy",
         sampleRate: 1.0,
@@ -233,7 +236,8 @@
       return {
         group: "seasonal",
         linePool: "seasonal",
-        title: "✦ 星语 · 时令小记",
+        label: "时令小记",
+        title: "✦ 小猫 · 时令小记",
         needsTime: false,
         carePreset: null,
         sampleRate: 0.75,
@@ -243,7 +247,8 @@
       return {
         group: "snack",
         linePool: "snack",
-        title: "✦ 星语 · 偷嘴现场",
+        label: "偷嘴现场",
+        title: "✦ 小猫 · 偷嘴现场",
         needsTime: false,
         carePreset: null,
         sampleRate: 0.45,
@@ -253,7 +258,8 @@
       return {
         group: "play",
         linePool: "play",
-        title: "✦ 星语 · 摸鱼玩耍",
+        label: "摸鱼玩耍",
+        title: "✦ 小猫 · 摸鱼玩耍",
         needsTime: false,
         carePreset: null,
         sampleRate: 0.35,
@@ -263,7 +269,8 @@
       return {
         group: "talent",
         linePool: "talent",
-        title: "✦ 星语 · 限定才艺",
+        label: "限定才艺",
+        title: "✦ 小猫 · 限定才艺",
         needsTime: false,
         carePreset: null,
         sampleRate: 0.45,

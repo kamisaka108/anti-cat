@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.7.6 · 首批星晶 UI 微交互、自定义小猫昵称、回归问候去滞留修复与番茄钟星晶铃声 / 2026-11-24
+
+- **首批 UI 微交互落地与手感精修（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)）**：
+  - **悬浮快捷栏错峰波浪展开/收回（`35 Radial Menu`）**：改由 `data-tools-open` 状态机 + 透明窗轻量移出兜底驱动，点击按钮自动释放焦点、彻底解决工具栏常驻不收起问题；展开时 4 枚按钮自上而下依次弹入，移开时自下而上对称逐个收回，并移除 4 枚侧边按钮的原生悬停文字提示框；运行中倒计时在闹钟图标右上角点亮星紫指示点。
+  - **番茄时钟机械刻度与旋钮弹性反馈（`10 Detent Dial`）**：表盘外圈 12 枚刻度随当前指针自动邻近提亮与命中外弹，圆点旋钮悬停放大 `1.22×`、拖动放大 `1.45×` 并增强星紫光晕；同步修复点击「开始计时」后切点其他区域导致番茄钟常驻不自动收起的问题。
+- **番茄时钟 / 本地闹钟星晶风铃提醒音效（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：
+  - 到点时通过 Web Audio API 合成清亮柔和的双连音星晶风铃（适当提亮音量方便远离屏幕时听见，遵循静音/0% 音量设置；未确认时 3.4 秒后自动补响一次，点击「知道了」/「5 分钟后再叫我」或关闭气泡立即停铃），并配置 `autoplay-policy=no-user-gesture-required` 确保免点击首响可靠触发。
+- **去刻板「星语 / AI 伴侣」文案与自定义小猫昵称（[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[idle-policy.js](Antigravity-Cat-Widget/src/renderer/idle-policy.js)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[zh-CN.json](Antigravity-Cat-Widget/assets/dialogue/zh-CN.json)）**：
+  - 气泡第 5 页标题改为 **「和小猫聊聊」**、番茄钟改为 **「小猫 · 番茄钟」**，统一替换应用内刻板「星语」称呼；设置页新增 **「小猫昵称」**（默认 `小猫`，可随时改为 `喵喵` / `阿喵` 等并实时同步全界面标题）；同步补齐 `idleBroadcastMode` 与 `aiCustomPersonaBackup` 在主进程设置更新白名单中的透传。
+- **回归问候记忆去滞留、心情标签过滤与猫猫超时文案（[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[ai-memory.cjs](Antigravity-Cat-Widget/src/domain/ai-memory.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）**：
+  - 主动触发（含 `away-nudge` 欢迎回来）与旧手动聊天历史彻底隔离（不再带入数小时前的历史记录，也不再往手动历史塞入无用户轮的孤立回复；用户点「接着聊」时 15 分钟内仍无缝衔接刚说过的问候）；为重启加载的 `recentDialogs` 增加 2 小时时效窗口；`away-nudge` 过滤过旧熬夜记录、累计常去软件统计与静态宿主窗口标题并轮换 5 组新鲜欢迎切入角。
+  - 修复模型输出 `[mood:happy]` 等非标准心情标签漏出正文的问题，改为全量映射并彻底剥离；将冷冰冰的「AI Studio 请求超时，已切回静默等待」替换为 6 条不重复轮换的可爱小猫晕乎/走神提示文案。
+- **测试与验收**：单元测试扩充至 **85 项**全绿，Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查，受控夹具模式）全绿。
+
 ## 1.7.5 · 适配 Antigravity 统一 Gemini 额度池标签与移除过时合池提示 / 2026-11-24
 
 - **统一额度池文案跟进（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[quota-spec.json](Antigravity-Cat-Widget/src/adapters/quota-spec.json)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)）**：

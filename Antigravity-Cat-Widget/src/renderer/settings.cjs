@@ -35,7 +35,7 @@
         if (el) el.value = nextPrompt;
         save(
           patch,
-          nextPrompt ? `已应用「${preset.label}」预设` : "已恢复默认星语傲娇人设"
+          nextPrompt ? `已应用「${preset.label}」预设` : "已恢复默认傲娇猫娘人设"
         );
       };
       presetBox.append(btn);
@@ -61,6 +61,7 @@
   }
 
   const keys = [
+    "petName",
     "hostWindowOnly",
     "easterEggs",
     "awayPatrolOn",

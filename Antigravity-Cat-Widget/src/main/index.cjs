@@ -23,6 +23,7 @@ app.setPath("userData", path.join(dataDir, "runtime"));
 app.setName("喵言喵语桌宠");
 // Transparent Chromium surfaces can stop presenting after GPU/desktop transitions.
 app.disableHardwareAcceleration();
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -53,6 +54,7 @@ if (!app.requestSingleInstanceLock()) {
   let hostArea = null;
   let hostLayout = null;
   let dragTimer = null;
+  let hitWatchTimer = null;
   let facing = "right";
   let dockSide = "";
   let artShift = 0;
@@ -580,6 +582,7 @@ if (!app.requestSingleInstanceLock()) {
 
   function apply(partial) {
     const allowed = [
+      "petName",
       "scale",
       "alwaysOnTop",
       "reducedMotion",
@@ -604,6 +607,7 @@ if (!app.requestSingleInstanceLock()) {
       "awayPatrolReturnMode",
       "idleRotationOn",
       "idleFrequency",
+      "idleBroadcastMode",
       "workRotationOn",
       "taskNoticeOn",
       "taskNoticeBackgroundOnly",
@@ -614,6 +618,7 @@ if (!app.requestSingleInstanceLock()) {
       "aiApiKey",
       "aiAutoFallback",
       "aiPersonaPrompt",
+      "aiCustomPersonaBackup",
       "aiProactiveOn",
       "aiScreenMetaOn",
       "aiMemoryOn",
@@ -800,7 +805,12 @@ if (!app.requestSingleInstanceLock()) {
     if (hostBehind && typeof Notification?.isSupported === "function" && Notification.isSupported()) {
       try {
         const title = ev.missed ? "✦ 喵言喵语 · 刚才错过的提醒" : "✦ 喵言喵语 · 闹钟到点啦";
-        const note = new Notification({ title, body: `${alarm.timeLabel} · ${alarm.label}`, silent: false });
+        const rendererChimeActive = Boolean(settings.get("sound") && settings.get("volume") > 0);
+        const note = new Notification({
+          title,
+          body: `${alarm.timeLabel} · ${alarm.label}`,
+          silent: rendererChimeActive || settings.get("volume") === 0,
+        });
         note.on("click", () => {
           if (win && !win.isDestroyed()) {
             win.show();
@@ -968,6 +978,7 @@ if (!app.requestSingleInstanceLock()) {
         quotaWindows: quotaAdapter.snapshot,
         moodSnapshot,
         callMe: localCallMe,
+        petName: s.petName || "小猫",
       });
       if (!fast) return null;
       return {
@@ -977,13 +988,14 @@ if (!app.requestSingleInstanceLock()) {
       };
     };
 
+    const petLabel = s.petName || "小猫";
     if (!s.aiEnabled) {
-      const fastRes = runLocalFallback("✦ 星语回应");
+      const fastRes = runLocalFallback(`✦ ${petLabel}回话`);
       if (fastRes) return fastRes;
       return {
         ok: false,
         reason: "disabled",
-        error: "AI 伴侣尚未启用（不过本地闹钟、查时间/额度与摸头快响都可直接用，例如输入“20分钟后提醒我喝水”或“摸摸头”~）",
+        error: "聊天功能尚未启用（不过本地闹钟、查时间/额度与摸头快响都可直接用，例如输入“20分钟后提醒我喝水”或“摸摸头”~）",
       };
     }
 
@@ -1016,7 +1028,7 @@ if (!app.requestSingleInstanceLock()) {
       lowestQuota: getLowestQuota(),
     });
     if (res?.ok && res.reply) {
-      send("widget:ai-reply", { ...res.reply, sourceTitle: "✦ 星语 · 连通测试" });
+      send("widget:ai-reply", { ...res.reply, sourceTitle: `✦ ${s.petName || "小猫"} · 连通测试` });
     }
     publish();
     return res;
@@ -1253,8 +1265,39 @@ if (!app.requestSingleInstanceLock()) {
     return { moved: !!drag?.moved };
   });
 
+  function stopHitWatch() {
+    clearInterval(hitWatchTimer);
+    hitWatchTimer = null;
+  }
+
   ipcMain.on("widget:hit", (e, interactive) => {
-    if (trusted(e) && win && !drag) win.setIgnoreMouseEvents(settings.get("clickThrough") || interactive !== true, { forward: true });
+    if (!trusted(e) || !win || win.isDestroyed() || drag) return;
+    const isHit = interactive === true;
+    win.setIgnoreMouseEvents(settings.get("clickThrough") || !isHit, { forward: true });
+    if (isHit) {
+      if (!hitWatchTimer) {
+        hitWatchTimer = setInterval(() => {
+          if (!win || win.isDestroyed() || !win.isVisible()) {
+            stopHitWatch();
+            return;
+          }
+          if (drag) return;
+          const pt = screen.getCursorScreenPoint();
+          const b = win.getBounds();
+          const inside = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+          if (!inside) {
+            stopHitWatch();
+            if (!quickChatPinned) {
+              win.setIgnoreMouseEvents(true, { forward: true });
+            }
+            win.webContents.send("widget:pointer-left");
+          }
+        }, 220);
+        hitWatchTimer.unref?.();
+      }
+    } else {
+      stopHitWatch();
+    }
   });
   ipcMain.on("widget:focus", (e) => {
     if (trusted(e) && win && !win.isDestroyed()) win.focus();
@@ -1516,6 +1559,7 @@ if (!app.requestSingleInstanceLock()) {
     clearInterval(uptimeCheckTimer);
     clearInterval(recoveryTimer);
     clearInterval(dragTimer);
+    stopHitWatch();
     foreground.stop();
     adapter.stop();
     quotaAdapter.stop();
