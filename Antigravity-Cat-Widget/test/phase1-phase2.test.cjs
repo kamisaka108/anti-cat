@@ -1455,7 +1455,7 @@ test("v1.7 P1: enriched persona presets, InteractionMood continuity in buildComp
     lowestQuota: 45,
     quotaWindows: { fiveHour: 88, weekly: 45, argonWeekly: 60 },
   });
-  assert(quotaReply?.text.includes("H2 5h 88%") && quotaReply.text.includes("周 45%"));
+  assert(quotaReply?.text.includes("Gemini 5h 88%") && quotaReply.text.includes("周 45%"));
 
   const nightReply = tryLocalFastReply("晚安", { now: fakeNow, callMe: "船长" });
   assert(nightReply?.text.includes("船长") && nightReply.cues?.[0]?.act === "sleepy");

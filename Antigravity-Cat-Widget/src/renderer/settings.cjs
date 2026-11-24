@@ -135,7 +135,7 @@
     const fmt = (v) => (typeof v === "number" ? Math.round(v) + "%" : "—");
     const summary =
       q.status === "ready"
-        ? ` · H2 ${fmt(q.fiveHour)}/${fmt(q.weekly)}${q.argonSeparate || typeof q.argonWeekly === "number" ? ` · Argon ${fmt(q.argonWeekly)}` : ""}`
+        ? ` · Gemini ${fmt(q.fiveHour)}/${fmt(q.weekly)}${q.argonSeparate || typeof q.argonWeekly === "number" ? ` · Argon ${fmt(q.argonWeekly)}` : ""}`
         : "";
     $("quota-status").textContent =
       (labels[q.status] || "等待后台额度") + summary + (q.stale ? " · 旧值待更新" : "");

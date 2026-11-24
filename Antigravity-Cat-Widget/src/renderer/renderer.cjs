@@ -952,7 +952,6 @@
         const ageText = QuotaFreshness?.formatAgeText(q.observedAt || q.fetchedAt);
         if (q.stale) notes.push(ageText ? `${ageText} · 待更新` : "上次读取 · 待更新");
         else if (q.cached) notes.push(ageText || "上次读取");
-        if (q.status === "ready" && !showArgon) notes.push("Argon 共用主池");
       }
       $("caption").textContent = notes.join(" · ");
       $("meta").textContent = "";

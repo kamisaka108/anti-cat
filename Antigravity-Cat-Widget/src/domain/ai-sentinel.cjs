@@ -428,7 +428,7 @@ function tryLocalFastReply(
     const qWin = quotaWindows || {};
     const fmt = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)}%` : null);
     const pieces = [];
-    if (fmt(qWin.fiveHour)) pieces.push(`H2 5h ${fmt(qWin.fiveHour)}`);
+    if (fmt(qWin.fiveHour)) pieces.push(`Gemini 5h ${fmt(qWin.fiveHour)}`);
     if (fmt(qWin.weekly)) pieces.push(`周 ${fmt(qWin.weekly)}`);
     if (fmt(qWin.argonWeekly)) pieces.push(`Argon ${fmt(qWin.argonWeekly)}`);
     if (pieces.length || (typeof lowestQuota === "number" && Number.isFinite(lowestQuota))) {

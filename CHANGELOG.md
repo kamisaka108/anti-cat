@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.7.5 · 适配 Antigravity 统一 Gemini 额度池标签与移除过时合池提示 / 2026-11-24
+
+- **统一额度池文案跟进（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[quota-spec.json](Antigravity-Cat-Widget/src/adapters/quota-spec.json)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)）**：
+  - 配合 Antigravity 官方将 Argon / Carbon / Neon / Hydrogen 全部合并至统一 `Gemini Models`（5 小时 + 1 周）池，主气泡、设置页状态与本地快聊的额度名称由 `Hydrogen / H2` 更新为更准确的 **`Gemini · 5 小时` / `Gemini · 1 周`**，并移除底部过时的 `Argon 共用主池` 提示字样；底层继续保留对独立 Argon 池的自动兼容识别。
+- **测试与验收**：单元测试 `npm test`（84 项）与 Electron 端到端运行时验收 `npm run verify:runtime` 全绿。
+
 ## 1.7.4 · 全量重点卡片与控件升级原生 `corner-shape: squircle` 连续曲率超椭圆 / 2026-11-24
 
 - **连续曲率超椭圆视觉升级（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)）**：

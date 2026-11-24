@@ -4,13 +4,13 @@
     {
       "id": "gemini",
       "displayNames": ["Gemini Models"],
-      "label": "Gemini / Hydrogen",
-      "descriptionHint": "Shared by Gemini 4 Hydrogen and Gemini 3.8 Flash",
+      "label": "Gemini Models",
+      "descriptionHint": "Unified quota pool shared by Gemini models (5h and weekly windows)",
       "buckets": [
         {
           "key": "fiveHour",
           "aliases": ["hydrogen5h"],
-          "label": "Hydrogen · 5 小时",
+          "label": "Gemini · 5 小时",
           "shortLabel": "5 小时",
           "bucketIds": ["gemini-5h"],
           "windows": ["5h"]
@@ -18,7 +18,7 @@
         {
           "key": "weekly",
           "aliases": ["hydrogenWeekly"],
-          "label": "Hydrogen · 1 周",
+          "label": "Gemini · 1 周",
           "shortLabel": "1 周",
           "bucketIds": ["gemini-weekly"],
           "windows": ["weekly"]
