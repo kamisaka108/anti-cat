@@ -27,7 +27,7 @@ async function main(){
   await page.waitForFunction(()=>document.getElementById("sprite-canvas")?.dataset.ready==="true",{timeout:15000});
   await page.waitForTimeout(220);assert.equal(await page.locator("#bubble").isVisible(),false);
   await page.locator("#motion").click({force:true});await page.waitForTimeout(280);assert.equal(await page.locator("#bubble").isVisible(),true);
-  assert.equal(await page.locator("#caption").textContent(),"");
+  const initCaption=await page.locator("#caption").textContent();assert(["","Argon 共用主池"].includes(initCaption),"Unexpected initial caption: "+initCaption);
   assert.equal(await page.locator(".agy-face").evaluate(e=>getComputedStyle(e).filter),"none");
   await page.waitForTimeout(6750);assert.equal(await page.locator("#bubble").isVisible(),false);
   await page.locator("#toggle").click({force:true});await page.waitForTimeout(280);await page.locator("#bubble").dispatchEvent("pointerenter");

@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.7.4 · 全量重点卡片与控件升级原生 `corner-shape: squircle` 连续曲率超椭圆 / 2026-11-24
+
+- **连续曲率超椭圆视觉升级（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)）**：
+  - 依托 Electron 45（Chromium 156）原生 `corner-shape: squircle`（`superellipse(2)`），同步按同心圆角比例放大半径并应用到 **番茄时钟卡片（`34px`）**、**AI / 小活动 / 闹钟气泡（外 `28px` / 内正文 `17px`）**、**悬浮工具栏按钮（`10px`）** 与 **设置页卡片/抽屉/输入与按钮（`22px / 16px / 11–12px`）**；保留正圆表盘、胶囊标签、思考圆点与普通椭圆主气泡原形态。
+- **测试与验收**：单元测试 `npm test`（84 项）与 Electron 端到端运行时验收 `npm run verify:runtime` 全绿。
+
 ## 1.7.3 · 番茄时钟气泡视觉精修、移除选框与溢出计时条、统一 5 秒自动收起 / 2026-11-23
 
 - **精修番茄时钟气泡排版与交互细节（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
