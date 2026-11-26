@@ -57,7 +57,12 @@
       [quotaSnapshot.fiveHour, r.fiveHour],
       [quotaSnapshot.weekly, r.weekly],
       [quotaSnapshot.argonWeekly, r.argonWeekly],
-      ...(includeThirdParty ? [[quotaSnapshot.thirdPartyWeekly, r.thirdPartyWeekly]] : []),
+      ...(includeThirdParty
+        ? [
+            [quotaSnapshot.thirdParty5h, r.thirdParty5h],
+            [quotaSnapshot.thirdPartyWeekly, r.thirdPartyWeekly],
+          ]
+        : []),
     ];
     const cachedOrOffline = Boolean(quotaSnapshot.cached || quotaSnapshot.stale || !quotaSnapshot.online);
     const out = [];

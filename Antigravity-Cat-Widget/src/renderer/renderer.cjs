@@ -1047,7 +1047,10 @@
     bubbleVisibility(!closed && s.bubbleOn);
     syncEdgeVisual();
     const bubbleEl = $("bubble");
-    if (bubbleEl) bubbleEl.dataset.mode = alarmDialOpen ? "alarm" : "";
+    if (bubbleEl) {
+      bubbleEl.dataset.mode = alarmDialOpen ? "alarm" : "";
+      delete bubbleEl.dataset.denseQuota;
+    }
     if ($("alarm-btn")) {
       $("alarm-btn").classList.toggle("is-active", Boolean(alarmDialOpen && !closed));
       $("alarm-btn").dataset.hasAlarm = String(Boolean(getSoonestAlarm()));
@@ -1084,13 +1087,21 @@
         ? typeof s.manualArgonPercent === "number"
         : Boolean(q.argonSeparate || typeof q.argonWeekly === "number");
       const show3p = !s.manualQuota && Boolean(s.showThirdPartyQuota);
+      const has3p5h = typeof q.thirdParty5h === "number" && Number.isFinite(q.thirdParty5h);
+      const show3p5h = show3p && (has3p5h || (q.windows?.thirdParty5h && q.windows.thirdParty5h.disabled !== true));
       $("row-argon").hidden = !showArgon;
+      $("row-3p-5h").hidden = !show3p5h;
       $("row-3p").hidden = !show3p;
+      const visibleRows = 2 + (showArgon ? 1 : 0) + (show3p5h ? 1 : 0) + (show3p ? 1 : 0);
+      const denseQuota = visibleRows >= 4;
+      $("quota").dataset.dense = String(denseQuota);
+      if (bubbleEl) bubbleEl.dataset.denseQuota = String(denseQuota);
 
       const windows = [
         ["", s.manualQuota ? s.manualPercent : q.fiveHour, s.manualQuota ? null : r.fiveHour],
         ["-week", s.manualQuota ? s.manualWeeklyPercent : q.weekly, s.manualQuota ? null : r.weekly],
         ["-argon", s.manualQuota ? s.manualArgonPercent : q.argonWeekly, s.manualQuota ? null : r.argonWeekly],
+        ["-3p-5h", q.thirdParty5h, r.thirdParty5h],
         ["-3p", q.thirdPartyWeekly, r.thirdPartyWeekly],
       ];
 

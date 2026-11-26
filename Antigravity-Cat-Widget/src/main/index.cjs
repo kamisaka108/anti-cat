@@ -85,6 +85,7 @@ if (!app.requestSingleInstanceLock()) {
     sentinel: new AISentinel({
       budgetPath: path.join(dataDir, "ai-budget.json"),
       cooldownPath: path.join(dataDir, "ai-sentinel-state.json"),
+      callLogPath: path.join(dataDir, "ai-call-log.json"),
     }),
     memoryStore,
   });
@@ -1048,6 +1049,7 @@ if (!app.requestSingleInstanceLock()) {
         now: Date.now(),
         lowestQuota: getLowestQuota(),
         quotaWindows: quotaAdapter.snapshot,
+        showThirdPartyQuota: Boolean(s.showThirdPartyQuota),
         moodSnapshot,
         callMe: localCallMe,
         petName: s.petName || "小猫",
@@ -1123,6 +1125,16 @@ if (!app.requestSingleInstanceLock()) {
     });
     if (res?.ok) publish();
     return res;
+  });
+  ipcMain.handle("widget:ai-log-get", (e, limit) => {
+    if (!trusted(e)) return null;
+    return companion.getCallLog({ limit });
+  });
+  ipcMain.handle("widget:ai-budget-reset", (e) => {
+    if (!trusted(e)) return null;
+    const stats = companion.resetTodayBudget(settings.getAll());
+    publish();
+    return { ok: true, stats, log: companion.getCallLog() };
   });
   ipcMain.handle("widget:ai-memory-clear", (e) => {
     if (!trusted(e)) return null;

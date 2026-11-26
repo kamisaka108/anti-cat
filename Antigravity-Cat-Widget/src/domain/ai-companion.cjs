@@ -22,7 +22,7 @@ const AWAY_NUDGE_ANGLES = [
 
 class AICompanion {
   constructor(options = {}) {
-    this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, cooldownPath: options.cooldownPath, now: options.now });
+    this.sentinel = options.sentinel || new AISentinel({ budgetPath: options.budgetPath, cooldownPath: options.cooldownPath, callLogPath: options.callLogPath, now: options.now });
     this.screenSense = options.screenSense || new ScreenSense(options.screenSenseOptions);
     this.memoryStore = options.memoryStore || null;
     this.generateFn = options.generateFn || generatePetReply;
@@ -44,6 +44,16 @@ class AICompanion {
       historyCount: this.history.length,
       memoryStats: this.memoryStore ? this.memoryStore.getStats() : null,
     };
+  }
+
+  getCallLog(options = {}) {
+    return this.sentinel.getCallLog(options);
+  }
+
+  resetTodayBudget(settings = {}) {
+    this.lastError = null;
+    this.sentinel.resetTodayBudget();
+    return this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40);
   }
 
   clearMemory() {
@@ -96,8 +106,18 @@ class AICompanion {
 
     this.busy = true;
     if (isManual) this.lastError = null;
-    const prevLastCallAt = this.sentinel.lastCallAt;
+    let lastAttemptedModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
     try {
+      const provider = settings.aiProvider || "gemini-ai-studio";
+      const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
+      const useFallback = provider === "gemini-ai-studio" && settings.aiAutoFallback !== false;
+      const candidates = useFallback
+        ? this.sentinel.pickFallbackCandidates(primaryModel, true, AI_STUDIO_FALLBACK_ORDER, { allowExhaustedPrimary: isManual }).slice(0, 5)
+        : this.sentinel.pickFallbackCandidates(primaryModel, false, [], { allowExhaustedPrimary: isManual });
+      if (!candidates.length) {
+        return { ok: false, skipped: true, silent: true, reason: "all-models-unavailable" };
+      }
+
       const isWorkTrigger = trigger === "task-complete" || trigger === "task-error";
       const isAppTrigger = trigger === "away-nudge" || trigger === "app-switch-tease";
       const isAwayNudge = trigger === "away-nudge";
@@ -152,21 +172,13 @@ class AICompanion {
         }
       }
 
-      this.sentinel.recordCall();
-
-      const provider = settings.aiProvider || "gemini-ai-studio";
-      const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
-      const useFallback = provider === "gemini-ai-studio" && settings.aiAutoFallback !== false;
-      const candidates = useFallback
-        ? this.sentinel.pickFallbackCandidates(primaryModel, true, AI_STUDIO_FALLBACK_ORDER).slice(0, 5)
-        : [primaryModel];
-
       let reply = null;
       let usedModel = primaryModel;
       let lastFailure = null;
 
       for (let i = 0; i < candidates.length; i++) {
         const candidateModel = candidates[i];
+        lastAttemptedModel = candidateModel;
         const hasNext = i + 1 < candidates.length;
         const candidateTimeoutMs =
           provider === "gemini-ai-studio" && (hasNext || !isManual)
@@ -212,6 +224,10 @@ class AICompanion {
 
       if (!reply) throw lastFailure || new Error("请求未成功");
 
+      // Only charge daily budget after a reply actually succeeds so failed/404/network retries never burn calls.
+      this.sentinel.recordCall();
+      this.sentinel.appendCallLog({ trigger, model: usedModel, ok: true, counted: true });
+
       if (isManual) {
         this.pendingProactiveReply = null;
         this.lastManualAt = this.sentinel.now();
@@ -256,13 +272,19 @@ class AICompanion {
       return { ok: true, reply: this.lastReply, stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40) };
     } catch (error) {
       const message = error.message || "请求未成功";
-      if (error.status === 429 || /\(429/.test(message)) {
-        this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
-      } else if (!isManual) {
-        // Failed background triggers must not lock out proactive events for a full 12m cooldown.
-        this.sentinel.lastCallAt = prevLastCallAt;
-        this.sentinel.applyBackoff(90 * 1000);
-      }
+      this.sentinel.recordFailure({
+        status: error?.status ?? null,
+        retryAfterMs: error?.retryAfterMs ?? null,
+        isManual,
+        message,
+      });
+      this.sentinel.appendCallLog({
+        trigger,
+        model: lastAttemptedModel,
+        ok: false,
+        counted: false,
+        error: message,
+      });
       if (isManual) this.lastError = message;
       return {
         ok: false,
@@ -292,17 +314,8 @@ class AICompanion {
     }
 
     this.busy = true;
+    let lastAttemptedModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
     try {
-      const prompt = buildIdleActivityPrompt({
-        actionId,
-        category,
-        group,
-        needsTime,
-        now: this.sentinel.now(),
-      });
-      // Count towards daily budget, but never overwrite lastCallAt so real work/care triggers stay responsive.
-      this.sentinel.recordCall({ updateGlobalCooldown: false });
-
       const provider = settings.aiProvider || "gemini-ai-studio";
       const primaryModel = normalizeModelId(settings.aiModel) || settings.aiModel || "gemini-4-hydrogen";
       let candidates;
@@ -311,16 +324,28 @@ class AICompanion {
         const preferred = useFallback
           ? [...IDLE_ACTIVITY_FALLBACK_ORDER, primaryModel]
           : [primaryModel];
-        candidates = this.sentinel.pickFallbackCandidates(preferred[0], true, preferred.slice(1)).slice(0, 4);
+        candidates = this.sentinel.pickFallbackCandidates(preferred[0], true, preferred.slice(1), { allowExhaustedPrimary: false }).slice(0, 4);
       } else {
-        candidates = [primaryModel];
+        candidates = this.sentinel.pickFallbackCandidates(primaryModel, false, [], { allowExhaustedPrimary: false });
       }
+      if (!candidates.length) {
+        return { ok: false, skipped: true, silent: true, reason: "all-models-unavailable" };
+      }
+
+      const prompt = buildIdleActivityPrompt({
+        actionId,
+        category,
+        group,
+        needsTime,
+        now: this.sentinel.now(),
+      });
 
       let reply = null;
       let usedModel = candidates[0];
       let lastFailure = null;
       for (let i = 0; i < candidates.length; i++) {
         const candidateModel = candidates[i];
+        lastAttemptedModel = candidateModel;
         const hasNext = i + 1 < candidates.length;
         try {
           reply = await this.generateFn({
@@ -346,12 +371,17 @@ class AICompanion {
             this.sentinel.markModelUnavailable(candidateModel, 3 * 60000);
           } else if (err?.status === 404) {
             this.sentinel.markModelUnavailable(candidateModel, 6 * 3600000);
+          } else if (err?.isTimeout) {
+            this.sentinel.markModelUnavailable(candidateModel, 5 * 60000);
           }
           if (!hasNext || !isRetryableModelFailure(err)) throw err;
         }
       }
       if (!reply?.text) throw lastFailure || new Error("轻实况未返回文本");
 
+      // Count towards daily budget only after success; never overwrite lastCallAt so real work/care triggers stay responsive.
+      this.sentinel.recordCall({ updateGlobalCooldown: false });
+      this.sentinel.appendCallLog({ trigger: "idle-activity", model: usedModel, ok: true, counted: true });
       this.sentinel.markIdleActivity(actionId);
       const trimmedText = String(reply.text).replace(/\s+/g, " ").trim().slice(0, 60);
       return {
@@ -367,9 +397,20 @@ class AICompanion {
         stats: this.sentinel.getStats(settings.aiDailyMaxCalls ?? 40),
       };
     } catch (error) {
-      if (error?.status === 429 || /\(429/.test(String(error?.message || ""))) {
-        this.sentinel.applyBackoff(error.retryAfterMs || 30 * 60000);
-      }
+      const message = error?.message || "轻实况未返回文本";
+      this.sentinel.recordFailure({
+        status: error?.status ?? null,
+        retryAfterMs: error?.retryAfterMs ?? null,
+        isManual: false,
+        message,
+      });
+      this.sentinel.appendCallLog({
+        trigger: "idle-activity",
+        model: lastAttemptedModel,
+        ok: false,
+        counted: false,
+        error: message,
+      });
       return { ok: false, skipped: true, silent: true, reason: "provider-error" };
     } finally {
       this.busy = false;

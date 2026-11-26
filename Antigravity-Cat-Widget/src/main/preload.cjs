@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("widgetApi", {
   audio: (v) => ipcRenderer.invoke("widget:audio", v),
   aiAsk: (payload) => ipcRenderer.invoke("widget:ai-ask", payload),
   aiTest: () => ipcRenderer.invoke("widget:ai-test"),
+  aiLogGet: (limit) => ipcRenderer.invoke("widget:ai-log-get", limit),
+  aiBudgetReset: () => ipcRenderer.invoke("widget:ai-budget-reset"),
   idleActivity: (payload) => ipcRenderer.invoke("widget:idle-activity", payload),
   aiMemoryClear: () => ipcRenderer.invoke("widget:ai-memory-clear"),
   aiMemoryGet: () => ipcRenderer.invoke("widget:ai-memory-get"),

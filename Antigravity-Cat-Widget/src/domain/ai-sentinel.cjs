@@ -21,16 +21,22 @@ function normalizeModelId(model) {
   return String(model || "").trim().replace(/^models\//i, "");
 }
 
+const MAX_CALL_LOG_ENTRIES = 100;
+const FAILURE_BACKOFF_MS = [3 * 60000, 10 * 60000, 30 * 60000, 60 * 60000];
+
 class AISentinel {
   constructor(options = {}) {
     this.budgetPath = options.budgetPath || null;
     this.cooldownPath = options.cooldownPath || null;
+    this.callLogPath = options.callLogPath || null;
     this.now = options.now || Date.now;
     this.lastCallAt = 0;
     this.backoffUntil = 0;
+    this.consecutiveFailures = 0;
     this.lastEventAt = new Map();
     this.modelBackoffs = new Map();
     this.budget = this.loadBudget();
+    this.callLog = this.loadCallLog();
     this.loadState();
   }
 
@@ -40,6 +46,9 @@ class AISentinel {
     if (!stored || typeof stored !== "object") return;
     if (Number.isFinite(stored.lastCallAt) && stored.lastCallAt > 0) this.lastCallAt = stored.lastCallAt;
     if (Number.isFinite(stored.backoffUntil) && stored.backoffUntil > 0) this.backoffUntil = stored.backoffUntil;
+    if (Number.isInteger(stored.consecutiveFailures) && stored.consecutiveFailures >= 0) {
+      this.consecutiveFailures = stored.consecutiveFailures;
+    }
     if (stored.lastEventAt && typeof stored.lastEventAt === "object") {
       for (const [k, v] of Object.entries(stored.lastEventAt)) {
         if (typeof k === "string" && Number.isFinite(v) && v > 0) this.lastEventAt.set(k, v);
@@ -59,9 +68,67 @@ class AISentinel {
     writeJson(this.cooldownPath, {
       lastCallAt: this.lastCallAt,
       backoffUntil: this.backoffUntil,
+      consecutiveFailures: this.consecutiveFailures,
       lastEventAt: Object.fromEntries(this.lastEventAt),
       modelBackoffs: Object.fromEntries(this.modelBackoffs),
     });
+  }
+
+  loadCallLog() {
+    if (!this.callLogPath) return [];
+    const stored = readJson(this.callLogPath, null);
+    const list = Array.isArray(stored?.entries) ? stored.entries : [];
+    return list
+      .filter((e) => e && typeof e === "object" && Number.isFinite(e.at))
+      .slice(-MAX_CALL_LOG_ENTRIES);
+  }
+
+  saveCallLog() {
+    if (!this.callLogPath) return;
+    // Stores only lightweight call metadata (timestamp, trigger, model, ok/error); never stores prompts or replies.
+    writeJson(this.callLogPath, { entries: this.callLog.slice(-MAX_CALL_LOG_ENTRIES) });
+  }
+
+  appendCallLog({ trigger = "manual", model = "", ok = true, counted = true, error = "" } = {}) {
+    const at = this.now();
+    const entry = {
+      at,
+      date: localDateKey(new Date(at)),
+      trigger: String(trigger || "manual").slice(0, 32),
+      model: normalizeModelId(model).slice(0, 64),
+      ok: Boolean(ok),
+      counted: Boolean(counted),
+      error: ok ? "" : String(error || "").replace(/\s+/g, " ").trim().slice(0, 96),
+    };
+    this.callLog.push(entry);
+    if (this.callLog.length > MAX_CALL_LOG_ENTRIES) {
+      this.callLog = this.callLog.slice(-MAX_CALL_LOG_ENTRIES);
+    }
+    this.saveCallLog();
+    return entry;
+  }
+
+  getCallLog({ limit = 40 } = {}) {
+    const today = localDateKey(new Date(this.now()));
+    const capped = Math.max(1, Math.min(MAX_CALL_LOG_ENTRIES, Number(limit) || 40));
+    const todayEntries = this.callLog.filter((e) => e.date === today);
+    return {
+      date: today,
+      todaySuccess: todayEntries.filter((e) => e.ok).length,
+      todayFailed: todayEntries.filter((e) => !e.ok).length,
+      entries: this.callLog.slice(-capped).reverse(),
+    };
+  }
+
+  resetTodayBudget() {
+    const today = localDateKey(new Date(this.now()));
+    this.budget = { date: today, callsUsed: 0 };
+    this.backoffUntil = 0;
+    this.consecutiveFailures = 0;
+    this.modelBackoffs.clear();
+    this.saveBudget();
+    this.saveState();
+    return { ...this.budget };
   }
 
   loadBudget() {
@@ -102,12 +169,35 @@ class AISentinel {
   recordCall({ updateGlobalCooldown = true } = {}) {
     const b = this.ensureToday();
     b.callsUsed += 1;
+    this.consecutiveFailures = 0;
+    this.backoffUntil = 0;
     if (updateGlobalCooldown) {
       this.lastCallAt = this.now();
     }
     this.saveBudget();
     this.saveState();
     return { ...b };
+  }
+
+  recordFailure({ status = null, retryAfterMs = null, isManual = false, message = "" } = {}) {
+    this.ensureToday();
+    this.saveBudget();
+    const is429 = status === 429 || /\(429/.test(String(message || ""));
+    const isAuth = status === 401 || status === 403 || /\((?:401|403)\)/.test(String(message || ""));
+    if (is429) {
+      this.consecutiveFailures = Math.min(10, this.consecutiveFailures + 1);
+      return this.applyBackoff(retryAfterMs || 30 * 60000);
+    }
+    if (!isManual) {
+      this.consecutiveFailures = Math.min(10, this.consecutiveFailures + 1);
+      if (isAuth) {
+        return this.applyBackoff(60 * 60000);
+      }
+      const idx = Math.min(FAILURE_BACKOFF_MS.length - 1, Math.max(0, this.consecutiveFailures - 1));
+      return this.applyBackoff(FAILURE_BACKOFF_MS[idx]);
+    }
+    this.saveState();
+    return this.backoffUntil;
   }
 
   applyBackoff(durationMs = 30 * 60000) {
@@ -139,9 +229,12 @@ class AISentinel {
     return false;
   }
 
-  pickFallbackCandidates(primaryModel, autoFallback = true, fallbackOrder = []) {
+  pickFallbackCandidates(primaryModel, autoFallback = true, fallbackOrder = [], { allowExhaustedPrimary = true } = {}) {
     const primary = normalizeModelId(primaryModel) || "gemini-4-hydrogen";
-    if (!autoFallback) return [primary];
+    if (!autoFallback) {
+      if (!allowExhaustedPrimary && this.isModelUnavailable(primary)) return [];
+      return [primary];
+    }
     const seen = new Set();
     const all = [primary, ...fallbackOrder.map(normalizeModelId).filter(Boolean)].filter((m) => {
       if (seen.has(m)) return false;
@@ -149,7 +242,8 @@ class AISentinel {
       return true;
     });
     const available = all.filter((m) => !this.isModelUnavailable(m));
-    return available.length ? available : [primary];
+    if (available.length) return available;
+    return allowExhaustedPrimary ? [primary] : [];
   }
 
   canManualChat(settings = {}) {
@@ -334,7 +428,7 @@ function formatMoodContextParts(moodSnapshot) {
 
 function tryLocalFastReply(
   userQuestion = "",
-  { now = Date.now(), lowestQuota = null, quotaWindows = null, moodSnapshot = null, callMe = "", petName = "小猫" } = {}
+  { now = Date.now(), lowestQuota = null, quotaWindows = null, showThirdPartyQuota = false, moodSnapshot = null, callMe = "", petName = "小猫" } = {}
 ) {
   const q = String(userQuestion || "").trim();
   if (!q || q.length > 48) return null;
@@ -344,7 +438,7 @@ function tryLocalFastReply(
   const hour = d.getHours();
   const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
 
-  if (/(?:摸摸?头|揉揉?头|顺毛|rua|蹭蹭|贴贴|抱抱|好乖|夸夸|摸耳朵)/i.test(q)) {
+  if (/(?:摸摸?头|揉揉?头|撸撸?|顺毛|rua|蹭蹭|贴贴|抱抱|好乖|夸夸|摸耳朵)/i.test(q)) {
     if (mood?.sulking) {
       return {
         text: `哼…看在${namePrefix ? namePrefix : ""}你主动顺毛的份上，本喵勉强原谅你一次啦~ 下不为例哦！`,
@@ -424,13 +518,20 @@ function tryLocalFastReply(
     };
   }
 
-  if (/(?:额度|配额|用量|余额|quota|还剩多少)/i.test(q)) {
+  if (/(?:额度|配额|用量|余额|quota|还剩多少|claude|gpt|3p)/i.test(q)) {
     const qWin = quotaWindows || {};
     const fmt = (v) => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v)}%` : null);
     const pieces = [];
     if (fmt(qWin.fiveHour)) pieces.push(`Gemini 5h ${fmt(qWin.fiveHour)}`);
     if (fmt(qWin.weekly)) pieces.push(`周 ${fmt(qWin.weekly)}`);
     if (fmt(qWin.argonWeekly)) pieces.push(`Argon ${fmt(qWin.argonWeekly)}`);
+    const wants3p = showThirdPartyQuota || /claude|gpt|3p/i.test(q);
+    if (wants3p) {
+      const p3Parts = [];
+      if (fmt(qWin.thirdParty5h)) p3Parts.push(`5h ${fmt(qWin.thirdParty5h)}`);
+      if (fmt(qWin.thirdPartyWeekly)) p3Parts.push(`周 ${fmt(qWin.thirdPartyWeekly)}`);
+      if (p3Parts.length) pieces.push(`Claude/GPT ${p3Parts.join("/")}`);
+    }
     if (pieces.length || (typeof lowestQuota === "number" && Number.isFinite(lowestQuota))) {
       const low = typeof lowestQuota === "number" && Number.isFinite(lowestQuota) ? Math.round(lowestQuota) : null;
       const summary = pieces.length ? pieces.join(" · ") : `最低约 ${low}%`;

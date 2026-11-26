@@ -134,9 +134,13 @@
       "query-failed": "额度查询失败，将自动重试",
     };
     const fmt = (v) => (typeof v === "number" ? Math.round(v) + "%" : "—");
+    const has3p = typeof q.thirdParty5h === "number" || typeof q.thirdPartyWeekly === "number";
+    const thirdPartyPart = has3p
+      ? ` · Claude/GPT ${typeof q.thirdParty5h === "number" ? `${fmt(q.thirdParty5h)}/` : ""}${fmt(q.thirdPartyWeekly)}`
+      : "";
     const summary =
       q.status === "ready"
-        ? ` · Gemini ${fmt(q.fiveHour)}/${fmt(q.weekly)}${q.argonSeparate || typeof q.argonWeekly === "number" ? ` · Argon ${fmt(q.argonWeekly)}` : ""}`
+        ? ` · Gemini ${fmt(q.fiveHour)}/${fmt(q.weekly)}${q.argonSeparate || typeof q.argonWeekly === "number" ? ` · Argon ${fmt(q.argonWeekly)}` : ""}${thirdPartyPart}`
         : "";
     $("quota-status").textContent =
       (labels[q.status] || "等待后台额度") + summary + (q.stale ? " · 旧值待更新" : "");
@@ -188,6 +192,9 @@
     }
     if ($("alarm-drawer") && !$("alarm-drawer").hidden && Array.isArray(data.alarms)) {
       renderAlarmList(data.alarms);
+    }
+    if ($("ai-log-drawer") && !$("ai-log-drawer").hidden) {
+      refreshAiLogDrawer();
     }
   }
 
@@ -494,6 +501,93 @@
       }
     } finally {
       $("alarm-add-btn").disabled = false;
+    }
+  };
+
+  const TRIGGER_LABELS = {
+    manual: "手动对话",
+    "task-complete": "任务完成",
+    "task-error": "任务报错",
+    "quota-low": "低额提醒",
+    "away-nudge": "切回问候",
+    "late-night-care": "熬夜关怀",
+    "work-break-care": "久坐提醒",
+    "app-switch-tease": "切窗感应",
+    "idle-activity": "轻实况播报",
+  };
+
+  function formatLogTime(ts) {
+    const d = new Date(ts);
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${mm}-${dd} ${hh}:${mi}`;
+  }
+
+  function renderAiLogDrawer(logData) {
+    const listEl = $("ai-log-list");
+    const summaryEl = $("ai-log-summary");
+    if (!listEl || !summaryEl) return;
+    const okCount = Number(logData?.todaySuccess) || 0;
+    const failCount = Number(logData?.todayFailed) || 0;
+    summaryEl.textContent = `今日成功 ${okCount} 次 · 失败 ${failCount} 次（失败不扣额度）`;
+    listEl.textContent = "";
+    const entries = Array.isArray(logData?.entries) ? logData.entries : [];
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "mem-empty";
+      empty.textContent = "暂无调用记录；每次 AI 请求（成功或失败）都会在这里显示来源与模型。";
+      listEl.append(empty);
+      return;
+    }
+    for (const item of entries) {
+      const row = document.createElement("div");
+      row.className = "ai-log-row";
+      const main = document.createElement("span");
+      main.className = "ai-log-row__main";
+      const timeTag = document.createElement("small");
+      timeTag.textContent = `[${formatLogTime(item.at)}]`;
+      const src = TRIGGER_LABELS[item.trigger] || item.trigger || "未知";
+      const modelTxt = item.model ? ` · ${item.model}` : "";
+      const errTxt = !item.ok && item.error ? ` · ${item.error}` : "";
+      main.append(timeTag, document.createTextNode(`${src}${modelTxt}${errTxt}`));
+      main.title = `${formatLogTime(item.at)} ${src}${modelTxt}${errTxt}`;
+      const badge = document.createElement("span");
+      badge.className = `ai-log-tag ${item.ok ? "ai-log-tag--ok" : "ai-log-tag--fail"}`;
+      badge.textContent = item.ok ? "成功计次" : "失败未扣";
+      row.append(main, badge);
+      listEl.append(row);
+    }
+  }
+
+  async function refreshAiLogDrawer() {
+    try {
+      const logData = await api.aiLogGet(40);
+      renderAiLogDrawer(logData);
+    } catch {
+      if ($("ai-log-summary")) $("ai-log-summary").textContent = "读取调用记录失败";
+    }
+  }
+
+  $("ai-log-toggle").onclick = async () => {
+    const drawer = $("ai-log-drawer");
+    const willOpen = drawer.hidden;
+    drawer.hidden = !willOpen;
+    $("ai-log-toggle").textContent = willOpen ? "收起调用记录" : "今日调用记录";
+    if (willOpen) await refreshAiLogDrawer();
+  };
+
+  $("ai-budget-reset").onclick = async () => {
+    $("ai-budget-reset").disabled = true;
+    try {
+      const res = await api.aiBudgetReset();
+      if (res?.log) renderAiLogDrawer(res.log);
+      $("saved").textContent = "已重置今日 AI 计数与模型冷却";
+    } catch {
+      $("saved").textContent = "重置失败，请重试";
+    } finally {
+      $("ai-budget-reset").disabled = false;
     }
   };
 

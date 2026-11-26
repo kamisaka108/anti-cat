@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.7.9 · 修复 AI 失败白扣额度、新增轻量调用流水与补全 Claude / GPT 5 小时双周期额度 / 2026-11-26
+
+- **修复 AI 请求失败白扣今日额度与后台 90 秒空转重试（[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）**：
+  - 改为仅在真正收到有效回复后才递增 `callsUsed`（失败、400、404、429、超时、断网均不再扣减今日次数），成功后立即清除旧失败退避；
+  - 后台主动触发连续失败改为 `3 分钟 → 10 分钟 → 30 分钟 → 60 分钟` 指数退避（认证异常直接 60 分钟退避），且全部备选模型熔断时跳过后台请求不再空转；
+  - 将 `400` 地区不支持（`User location is not supported`）与无效 API Key 报错直译为易读中文提示，其余 JSON 报错自动提取核心消息不再裸露大括号。
+- **新增隐私安全轻量「今日调用记录」与一键重置计数（[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)）**：
+  - 独立持久化 `ai-call-log.json`（最多保留最近 100 条，仅记录时间、来源类型、模型名与成败/计次状态，绝不保存聊天正文），保持 `ai-budget.json` 严格为 `{date, callsUsed}`；
+  - 设置页新增「今日调用记录」抽屉与一键「重置今日计数与冷却」按钮。
+- **补全 Claude / GPT (3P) 5 小时 + 1 周双周期额度展示（[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[quota-freshness.js](Antigravity-Cat-Widget/src/renderer/quota-freshness.js)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)）**：
+  - 开启 3P 额度显示后，若宿主返回 5 小时窗口（`3p-5h`），气泡同步展示 `Claude / GPT · 5 小时` 与 `Claude / GPT · 1 周` 两行进度条与重置倒计时，4 行及以上自动切换紧凑气泡排版；
+  - 同步接入离线过点自动重置、设置页底部额度摘要与本地 0 Token 查额度回复（顺带补充「撸撸猫猫头」本地摸头快响）。
+- **测试与验收**：单元测试扩充至 **89 项**全绿，Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查，受控夹具模式）全绿。
+
 ## 1.7.8 · 修复切回宿主窗口后巡逻/贴边滞留中段边缘并优化中高位贴边顺滑回位 / 2026-11-26
 
 - **修复巡逻与贴边结束后因宿主布局缓存跳过归位的问题（[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：

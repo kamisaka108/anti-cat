@@ -464,7 +464,7 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   assert.deepEqual(secondAttempts, ["gemini-3-flash-preview"]);
 
   // Timeout on a model during fallback continues cleanly to fast Flash-Lite instead of breaking early,
-  // and failed proactive calls only set short 90s backoff without locking out away-nudge for 12 minutes.
+  // and failed proactive calls set escalating backoff (starting at 3m) without burning daily calls or locking out away-nudge for 12 minutes.
   const timeoutSentinel = new AISentinel({ budgetPath: path.join(tmpDir(), "tb.json"), cooldownPath: path.join(tmpDir(), "tc.json"), now: () => fakeNow });
   const timeoutChain = [];
   const timeoutCompanion = new AICompanion({
@@ -508,8 +508,9 @@ test("AIProvider fallback chain seamlessly switches from 429/503 models to healt
   });
   const pf = await failCompanion.runQuery({ settings: { ...cfg, aiAutoFallback: false, aiProactiveOn: true }, trigger: "away-nudge" });
   assert.equal(pf.ok, false);
+  assert.equal(failSentinel.getStats(40).callsUsed, 0);
   assert.equal(failSentinel.lastEventAt.has("away-nudge"), false);
-  fakeNow += 95 * 1000;
+  fakeNow += 185 * 1000;
   assert.equal(failSentinel.evaluateProactive({ settings: { ...cfg, aiProactiveOn: true }, eventKind: "away-nudge" }).trigger, true);
 });
 
@@ -1974,4 +1975,153 @@ test("v1.7.7: full-window 2D multi-zone roaming glides diagonally to top/mid per
   }
   assert.equal(midSleepDone.arrivedHome, true);
   assert.equal(midSleep.isActive(), false);
+});
+
+test("v1.7.9: failed AI calls never burn daily budget, escalate background backoff, skip exhausted fallback pools, and log metadata-only call audit", async () => {
+  let fakeNow = new Date("2026-11-26T10:00:00").getTime();
+  const dir = tmpDir();
+  const budgetPath = path.join(dir, "ai-budget.json");
+  const cooldownPath = path.join(dir, "ai-sentinel-state.json");
+  const callLogPath = path.join(dir, "ai-call-log.json");
+
+  let mode = "fail-500";
+  let upstreamAttempts = 0;
+  const sentinel = new AISentinel({ budgetPath, cooldownPath, callLogPath, now: () => fakeNow });
+  const comp = new AICompanion({
+    sentinel,
+    generateFn: async (opts) => {
+      upstreamAttempts++;
+      if (mode === "fail-500") {
+        const err = new Error("AI Studio 请求失败 (500)");
+        err.status = 500;
+        throw err;
+      }
+      if (mode === "fail-404") {
+        const err = new Error("AI Studio 模型或接口地址不存在 (404)");
+        err.status = 404;
+        throw err;
+      }
+      return { text: "收到啦喵~", mood: "proud", model: opts.model };
+    },
+  });
+
+  const cfg = {
+    aiEnabled: true,
+    aiProvider: "gemini-ai-studio",
+    aiModel: "gemini-4-hydrogen",
+    aiApiKey: "AIzaFakeTest",
+    aiAutoFallback: true,
+    aiProactiveOn: true,
+    aiCooldownMinutes: 8,
+    aiDailyMaxCalls: 40,
+  };
+
+  // Repeated background failures must NEVER increment callsUsed and must escalate backoff (3m -> 10m).
+  const fail1 = await comp.runQuery({ settings: cfg, trigger: "task-complete" });
+  assert.equal(fail1.ok, false);
+  assert.equal(sentinel.getStats(40).callsUsed, 0);
+  assert.equal(sentinel.backoffUntil - fakeNow, 3 * 60000);
+
+  fakeNow += 2 * 60000;
+  const blocked1 = await comp.runQuery({ settings: cfg, trigger: "task-complete" });
+  assert.equal(blocked1.skipped, true);
+  assert.equal(blocked1.reason, "rate-limit-backoff");
+
+  fakeNow += 2 * 60000; // past 3m backoff
+  const fail2 = await comp.runQuery({ settings: cfg, trigger: "away-nudge" });
+  assert.equal(fail2.ok, false);
+  assert.equal(sentinel.getStats(40).callsUsed, 0);
+  assert.equal(sentinel.backoffUntil - fakeNow, 10 * 60000);
+
+  // When all candidate models return 404, background trigger skips without hitting upstream again.
+  fakeNow += 11 * 60000;
+  mode = "fail-404";
+  const fail404 = await comp.runQuery({ settings: cfg, trigger: "task-complete" });
+  assert.equal(fail404.ok, false);
+  assert.equal(sentinel.getStats(40).callsUsed, 0);
+  const attemptsBeforeSkip = upstreamAttempts;
+
+  // Manually clear backoffUntil to prove all-models-unavailable guard alone stops background spam.
+  sentinel.backoffUntil = 0;
+  // Also mark the remaining 6th model unavailable so all 6 candidates are exhausted.
+  sentinel.markModelUnavailable("gemini-flash-lite-latest", 6 * 3600000);
+  const skippedPool = await comp.runQuery({ settings: cfg, trigger: "task-complete" });
+  assert.equal(skippedPool.skipped, true);
+  assert.equal(skippedPool.reason, "all-models-unavailable");
+  assert.equal(upstreamAttempts, attemptsBeforeSkip);
+
+  // Manual chat still succeeds once healthy and charges exactly 1 call, resetting consecutiveFailures.
+  mode = "ok";
+  const secretPrompt = "PRIVATE_SECRET_TEXT_DO_NOT_LOG";
+  const okManual = await comp.runQuery({ settings: cfg, trigger: "manual", userQuestion: secretPrompt });
+  assert.equal(okManual.ok, true);
+  assert.equal(sentinel.getStats(40).callsUsed, 1);
+  assert.equal(sentinel.consecutiveFailures, 0);
+
+  // Audit log persists metadata only (never prompt or reply text), and ai-budget.json stays strictly {date, callsUsed}.
+  const savedBudget = JSON.parse(fs.readFileSync(budgetPath, "utf8"));
+  assert.deepEqual(Object.keys(savedBudget).sort(), ["callsUsed", "date"]);
+  assert.equal(savedBudget.callsUsed, 1);
+
+  const rawLog = fs.readFileSync(callLogPath, "utf8");
+  assert.equal(rawLog.includes(secretPrompt), false);
+  assert.equal(rawLog.includes("收到啦喵"), false);
+  const logSummary = comp.getCallLog();
+  assert.equal(logSummary.todaySuccess, 1);
+  assert.equal(logSummary.todayFailed, 3);
+  assert.equal(logSummary.entries[0].ok, true);
+  assert.equal(logSummary.entries[0].counted, true);
+  assert.equal(logSummary.entries[1].ok, false);
+  assert.equal(logSummary.entries[1].counted, false);
+
+  // resetTodayBudget clears today's count, backoff, and model cooldowns while keeping audit log history.
+  comp.resetTodayBudget(cfg);
+  assert.equal(sentinel.getStats(40).callsUsed, 0);
+  assert.equal(sentinel.backoffUntil, 0);
+  assert.equal(sentinel.modelBackoffs.size, 0);
+  assert.equal(comp.getCallLog().entries.length, 4);
+});
+
+test("v1.7.9: Claude/GPT (3P) 5h quota window flows through QuotaFreshness and local fast reply", () => {
+  const { tryLocalFastReply } = require("../src/domain/ai-sentinel.cjs");
+  const now = new Date("2026-11-26T14:40:00").getTime();
+  const snap = {
+    online: true,
+    cached: false,
+    fiveHour: 71,
+    weekly: 51,
+    thirdParty5h: 0,
+    thirdPartyWeekly: 21,
+    resetAt: {
+      fiveHour: now + 10 * 60000,
+      weekly: now + 4 * 86400000,
+      thirdParty5h: now + 4 * 3600000,
+      thirdPartyWeekly: now + 6 * 86400000,
+    },
+  };
+
+  // Core-only ignores 3P windows; includeThirdParty=true includes both 3P 5h (0%) and 3P weekly (21%).
+  assert.deepEqual(QuotaFreshness.effectiveQuotaValues(snap, false, now), [71, 51]);
+  assert.deepEqual(QuotaFreshness.effectiveQuotaValues(snap, true, now), [71, 51, 0, 21]);
+
+  // Cached/offline expired 3P 5h window resolves to 100% cleanly once resetAt passes.
+  const cachedExpired = { ...snap, online: false, cached: true, resetAt: { ...snap.resetAt, thirdParty5h: now - 60000 } };
+  assert.deepEqual(QuotaFreshness.effectiveQuotaValues(cachedExpired, true, now), [71, 51, 100, 21]);
+
+  // Local fast reply shows Claude/GPT 5h and weekly when showThirdPartyQuota is enabled or user asks about Claude.
+  const with3p = tryLocalFastReply("额度还剩多少", { now, quotaWindows: snap, showThirdPartyQuota: true, lowestQuota: 51 });
+  assert(with3p.text.includes("Claude/GPT 5h 0%/周 21%"), `Expected 3P 5h/weekly in reply, got: ${with3p.text}`);
+  const askClaude = tryLocalFastReply("claude额度还有吗", { now, quotaWindows: snap, showThirdPartyQuota: false, lowestQuota: 51 });
+  assert(askClaude.text.includes("Claude/GPT 5h 0%/周 21%"));
+
+  // Local fast reply also recognizes "撸撸猫猫头".
+  const petReply = tryLocalFastReply("撸撸猫猫头", { now });
+  assert.equal(petReply?.localEffect, "pat");
+
+  // 400 region-unsupported and invalid-key errors translate to readable Chinese without raw JSON braces.
+  const { classifyHttpError } = require("../src/adapters/ai-provider.cjs");
+  const locMsg = classifyHttpError(400, "AI Studio", '{"error":{"code":400,"message":"User location is not supported for the API use."}}');
+  assert(locMsg.includes("地区不受支持") && !locMsg.includes("{"));
+  const keyMsg = classifyHttpError(400, "AI Studio", '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}');
+  assert(keyMsg.includes("API Key 无效") && !keyMsg.includes("{"));
 });

@@ -212,20 +212,42 @@ function formatRetryDuration(ms) {
   return mins ? `约 ${hours} 小时 ${mins} 分钟后恢复` : `约 ${hours} 小时后恢复`;
 }
 
+function extractErrorDetail(bodyText = "") {
+  const raw = String(bodyText || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = JSON.parse(raw);
+    const msg = parsed?.error?.message || parsed?.message;
+    if (typeof msg === "string" && msg.trim()) {
+      return msg.replace(/\s+/g, " ").trim().slice(0, 96);
+    }
+  } catch {}
+  return raw.replace(/\s+/g, " ").slice(0, 80);
+}
+
 function classifyHttpError(status, provider, bodyText = "", headers = null) {
+  const rawBody = String(bodyText || "");
+  if (status === 400) {
+    if (/location is not supported/i.test(rawBody)) {
+      return `${provider} 当前代理节点所在地区不受支持，请切换至美国 / 日本 / 新加坡等节点 (400)`;
+    }
+    if (/API[_ ]?KEY[_ ]?INVALID|API key not valid/i.test(rawBody)) {
+      return `${provider} API Key 无效，请在设置页重新核对 (400)`;
+    }
+  }
   if (status === 401 || status === 403) return `${provider} 认证失败，请检查 API Key 或权限 (${status})`;
   if (status === 404) return `${provider} 模型或接口地址不存在 (404)`;
   if (status === 429) {
     const retryMs = parseRetryAfterMs(bodyText, headers);
     const waitHint = formatRetryDuration(retryMs);
-    const isDailyFreeTier = /FreeTier|RequestsPerDay|daily|current quota/i.test(String(bodyText || ""));
+    const isDailyFreeTier = /FreeTier|RequestsPerDay|daily|current quota/i.test(rawBody);
     if (isDailyFreeTier) {
       return `${provider} 今日免费配额已达上限 (429${waitHint ? "，" + waitHint : ""})`;
     }
     return `${provider} 请求触发速率限制 (429${waitHint ? "，" + waitHint : "，请稍后再试"})`;
   }
   if (status === 502 || status === 503 || status === 504) return `${provider} 服务端暂时繁忙 (${status})，请稍后再试`;
-  const detail = String(bodyText || "").replace(/\s+/g, " ").slice(0, 80);
+  const detail = extractErrorDetail(rawBody);
   return `${provider} 请求失败 (${status})${detail ? ": " + detail : ""}`;
 }
 
@@ -546,6 +568,7 @@ module.exports = {
   parseCompanionReply,
   parseScriptedReply,
   ALLOWED_ACTS,
+  classifyHttpError,
   classifyNetworkError,
   generatePetReply,
   callGeminiAIStudio,
