@@ -136,8 +136,8 @@ class SettingsManager {
     s.aiModel = clampStr(s.aiModel, DEFAULT_SETTINGS.aiModel, 128) || DEFAULT_SETTINGS.aiModel;
     s.aiEndpoint = clampStr(s.aiEndpoint, "", 256);
     s.aiApiKey = clampStr(s.aiApiKey, "", 256);
-    s.aiPersonaPrompt = clampStr(s.aiPersonaPrompt, "", 320);
-    s.aiCustomPersonaBackup = clampStr(s.aiCustomPersonaBackup, "", 320);
+    s.aiPersonaPrompt = clampStr(s.aiPersonaPrompt, "", 1200);
+    s.aiCustomPersonaBackup = clampStr(s.aiCustomPersonaBackup, "", 1200);
     // Automatically back up existing hand-written persona prompt so switching presets never loses it.
     if (s.aiPersonaPrompt && !BUILTIN_PERSONA_PROMPTS.has(s.aiPersonaPrompt) && !s.aiCustomPersonaBackup) {
       s.aiCustomPersonaBackup = s.aiPersonaPrompt;

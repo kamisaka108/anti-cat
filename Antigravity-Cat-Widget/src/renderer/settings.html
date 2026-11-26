@@ -13,7 +13,7 @@
 <label><span>允许轻量本地陪伴记忆（记住常用称呼、近况与作息）</span><input id="aiMemoryOn" type="checkbox"></label>
 <label>全局快速聊天 / 设闹钟热键<select id="aiQuickChatHotkey"><option value="CommandOrControl+Alt+C">Ctrl + Alt + C（默认）</option><option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option><option value="Alt+Shift+C">Alt + Shift + C</option><option value="CommandOrControl+Shift+A">Ctrl + Shift + A</option><option value="">关闭热键</option></select></label>
 <div class="persona-presets" id="persona-presets" role="group" aria-label="一键人设预设"></div>
-<label class="field-stack"><span>小猫性格人设（留空则使用默认傲娇元气猫娘设定）</span><textarea id="aiPersonaPrompt" rows="3" maxlength="320" placeholder="例：你是粘人嘴硬、爱喊我笨蛋主人的星空猫娘，说话带一点温柔调侃，偶尔撒娇要摸摸头…"></textarea></label>
+<label class="field-stack"><span>小猫性格人设（留空则使用默认傲娇元气猫娘设定，最多 1200 字）</span><textarea id="aiPersonaPrompt" rows="5" maxlength="1200" placeholder="例：你是寄宿在主人桌面与 Antigravity 工作台旁的星夜小猫娘，把模型额度当作猫粮与星辰能量，嘴硬心软爱撒娇…"></textarea></label>
 <label>主动搭话冷却 (分钟)<input id="aiCooldownMinutes" type="number" min="1" max="120" step="1"></label>
 <label>每日调用次数上限<input id="aiDailyMaxCalls" type="number" min="1" max="500" step="1"></label>
 <div class="actions"><button id="ai-test" type="button">测试 AI 连通性</button><button id="ai-log-toggle" type="button">今日调用记录</button><button id="ai-memory-toggle" type="button">管理陪伴记忆</button><button id="alarm-toggle" type="button">管理本地闹钟</button><button id="ai-memory-clear" type="button">清空陪伴记忆</button><span id="ai-status-text">未启用 · 0 API 消耗</span></div>

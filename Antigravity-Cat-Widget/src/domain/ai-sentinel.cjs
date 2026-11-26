@@ -262,7 +262,7 @@ class AISentinel {
     busy = false,
   } = {}) {
     if (!settings.aiEnabled || !settings.aiProactiveOn) return { trigger: false, reason: "disabled" };
-    if (!["task-complete", "task-error", "quota-low", "away-nudge", "late-night-care", "work-break-care", "app-switch-tease"].includes(eventKind)) {
+    if (!["task-complete", "task-error", "quota-low", "quota-milestone", "quota-refreshed", "away-nudge", "late-night-care", "work-break-care", "app-switch-tease"].includes(eventKind)) {
       return { trigger: false, reason: "unknown-event" };
     }
     if (busy) return { trigger: false, reason: "busy" };
@@ -291,9 +291,13 @@ class AISentinel {
     const eventGapMs =
       eventKind === "late-night-care" || eventKind === "work-break-care"
         ? Math.max(cooldownMs * 5, 45 * 60000)
-        : eventKind === "app-switch-tease"
-          ? Math.max(cooldownMs * 2, 16 * 60000)
-          : cooldownMs * 1.5;
+        : eventKind === "quota-milestone"
+          ? Math.max(cooldownMs * 2, 20 * 60000)
+          : eventKind === "quota-refreshed"
+            ? Math.max(cooldownMs, 10 * 60000)
+            : eventKind === "app-switch-tease"
+              ? Math.max(cooldownMs * 2, 16 * 60000)
+              : cooldownMs * 1.5;
     if (prevKindAt > 0 && nowMs - prevKindAt < eventGapMs) {
       return { trigger: false, reason: "event-cooldown" };
     }
@@ -593,12 +597,29 @@ function buildIdleActivityPrompt({ actionId = "", category = "", group = "", nee
   return parts.join(" | ");
 }
 
+function formatQuotaFullness(lowestQuota = null, quotaWindows = null) {
+  const q = quotaWindows || {};
+  const primary = typeof q.fiveHour === "number" && Number.isFinite(q.fiveHour)
+    ? q.fiveHour
+    : typeof lowestQuota === "number" && Number.isFinite(lowestQuota)
+      ? lowestQuota
+      : null;
+  if (primary === null) return "";
+  const pct = Math.round(primary);
+  if (pct >= 80) return `猫粮状态=吃饱元气(${pct}%)`;
+  if (pct >= 40) return `猫粮状态=半饱平稳(${pct}%)`;
+  if (pct > 20) return `猫粮状态=有点嘴馋(${pct}%)`;
+  return `猫粮状态=快饿扁了(${pct}%)`;
+}
+
 function buildCompactContext({
   trigger = "manual",
   userQuestion = "",
   contextSummary = {},
   screenMeta = {},
   lowestQuota = null,
+  quotaWindows = null,
+  quotaEvent = null,
   awayInfo = null,
   awayAngle = "",
   careInfo = null,
@@ -627,8 +648,23 @@ function buildCompactContext({
         refParts.push(`当前窗口=${[appTag, screenMeta.title].filter(Boolean).join(" - ")}`);
       }
     }
-    if (wantsQuota && typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) {
-      refParts.push(`最低额度=${Math.round(lowestQuota)}%`);
+    const mentionsEnergyOrHost = /antigravity|反重力|模型|刷新|回满|猫粮|小鱼干|吃饱|饿|能量|claude|gpt|gemini/i.test(cleanQ);
+    const energyVal = typeof quotaWindows?.fiveHour === "number" && Number.isFinite(quotaWindows.fiveHour)
+      ? quotaWindows.fiveHour
+      : lowestQuota;
+    if (wantsQuota || mentionsEnergyOrHost || (typeof energyVal === "number" && Number.isFinite(energyVal) && energyVal <= 20)) {
+      const fullness = formatQuotaFullness(lowestQuota, quotaWindows);
+      if (fullness) refParts.push(fullness);
+      if (wantsQuota || mentionsEnergyOrHost) {
+        const qWin = quotaWindows || {};
+        const qParts = [];
+        if (typeof qWin.fiveHour === "number" && Number.isFinite(qWin.fiveHour)) qParts.push(`Gemini5h=${Math.round(qWin.fiveHour)}%`);
+        if (typeof qWin.weekly === "number" && Number.isFinite(qWin.weekly)) qParts.push(`周=${Math.round(qWin.weekly)}%`);
+        if (typeof qWin.thirdParty5h === "number" && Number.isFinite(qWin.thirdParty5h)) qParts.push(`3P5h=${Math.round(qWin.thirdParty5h)}%`);
+        if (typeof qWin.thirdPartyWeekly === "number" && Number.isFinite(qWin.thirdPartyWeekly)) qParts.push(`3P周=${Math.round(qWin.thirdPartyWeekly)}%`);
+        if (qParts.length) refParts.push(`当前额度=${qParts.join("/")}`);
+        else if (typeof lowestQuota === "number" && Number.isFinite(lowestQuota)) refParts.push(`最低额度=${Math.round(lowestQuota)}%`);
+      }
     }
     const baseText = cleanQ || "随便聊聊";
     if (!refParts.length) return baseText.slice(0, 680);
@@ -645,7 +681,14 @@ function buildCompactContext({
     parts.push(`本地时间=${clockLabel}`);
   }
   if (moodParts.length) parts.push(...moodParts);
-  if (trigger === "late-night-care" && careInfo) {
+  if (trigger === "quota-refreshed" && quotaEvent) {
+    parts.push(`额度刷新=${quotaEvent.windowLabel}从${Math.round(quotaEvent.prev)}%回升到${Math.round(quotaEvent.current)}%（猫粮大餐到账，元气回满！）`);
+  } else if (trigger === "quota-milestone" && quotaEvent) {
+    const hint = quotaEvent.tier >= 80 ? "刚热身消耗一点，精力还超足" : "已经用掉一半猫粮啦，轻提醒省着点吃";
+    parts.push(`额度节点=${quotaEvent.windowLabel}刚降到${Math.round(quotaEvent.current)}%（跌破${quotaEvent.tier}%档，${hint}）`);
+  } else if (trigger === "quota-low" && quotaEvent) {
+    parts.push(`额度告急=${quotaEvent.windowLabel}只剩${Math.round(quotaEvent.current)}%（猫粮快见底要饿肚子啦）`);
+  } else if (trigger === "late-night-care" && careInfo) {
     parts.push(`关怀场景=深夜熬夜(${careInfo.timeLabel || "深夜"}, 连续记录=${careInfo.lateNightDays || 1}晚)`);
   } else if (trigger === "work-break-care" && careInfo) {
     parts.push(`关怀场景=连续专注${careInfo.focusMinutes || 55}分钟未休息(提醒喝水/活动筋骨)`);
@@ -683,6 +726,114 @@ function buildCompactContext({
   }
   if (cleanQ) parts.push(`用户问=${cleanQ}`);
   return parts.join(" | ").slice(0, 680);
+}
+
+const QUOTA_MILESTONE_TIERS = [85, 50, 20];
+const QUOTA_HYSTERESIS_PCT = 8;
+const QUOTA_WINDOW_SPECS = [
+  { key: "fiveHour", label: "Gemini 5 小时", thirdParty: false, order: 0 },
+  { key: "weekly", label: "Gemini 1 周", thirdParty: false, order: 1 },
+  { key: "thirdParty5h", label: "Claude/GPT 5 小时", thirdParty: true, order: 2 },
+  { key: "thirdPartyWeekly", label: "Claude/GPT 1 周", thirdParty: true, order: 3 },
+];
+
+class QuotaMilestoneTracker {
+  constructor(options = {}) {
+    this.tiers = Array.isArray(options.tiers) && options.tiers.length
+      ? [...options.tiers].sort((a, b) => b - a)
+      : [...QUOTA_MILESTONE_TIERS];
+    this.hysteresis = Number.isFinite(options.hysteresis) ? options.hysteresis : QUOTA_HYSTERESIS_PCT;
+    this.lastValues = new Map();
+    this.crossedTiers = new Map();
+  }
+
+  reset() {
+    this.lastValues.clear();
+    this.crossedTiers.clear();
+  }
+
+  observe(snapshot, { includeThirdParty = false } = {}) {
+    if (!snapshot || typeof snapshot !== "object") return null;
+    if (snapshot.status !== "ready" || snapshot.online === false || snapshot.cached || snapshot.stale) {
+      return null;
+    }
+
+    const candidates = [];
+    for (const spec of QUOTA_WINDOW_SPECS) {
+      if (spec.thirdParty && !includeThirdParty) continue;
+      const val = snapshot[spec.key];
+      if (typeof val !== "number" || !Number.isFinite(val)) continue;
+
+      let crossed = this.crossedTiers.get(spec.key);
+      if (!crossed) {
+        crossed = new Set();
+        this.crossedTiers.set(spec.key, crossed);
+      }
+
+      if (!this.lastValues.has(spec.key)) {
+        // Record initial baseline without emitting noisy cold-start alerts.
+        this.lastValues.set(spec.key, val);
+        for (const t of this.tiers) {
+          if (val <= t) crossed.add(t);
+        }
+        continue;
+      }
+
+      const prev = this.lastValues.get(spec.key);
+      this.lastValues.set(spec.key, val);
+
+      // Re-arm crossed tiers once quota recovers clearly above tier + hysteresis.
+      for (const t of [...crossed]) {
+        if (val >= t + this.hysteresis) crossed.delete(t);
+      }
+
+      // Detect substantial upward refresh (e.g., 5h or weekly window reset).
+      const isRefresh =
+        (prev <= 75 && val >= 90 && val - prev >= 20) ||
+        (prev <= 50 && val >= 85 && val - prev >= 35);
+      if (isRefresh) {
+        candidates.push({
+          priority: 100 - spec.order,
+          trigger: "quota-refreshed",
+          kind: "refreshed",
+          windowKey: spec.key,
+          windowLabel: spec.label,
+          prev,
+          current: val,
+          tier: null,
+        });
+        continue;
+      }
+
+      // Detect downward crossing across [85, 50, 20]; if multiple crossed in one jump, emit the lowest tier once.
+      let lowestCrossed = null;
+      for (const t of this.tiers) {
+        if (prev > t && val <= t && !crossed.has(t)) {
+          crossed.add(t);
+          lowestCrossed = t;
+        }
+      }
+      if (lowestCrossed !== null) {
+        const isLow = lowestCrossed <= 20;
+        const basePriority = isLow ? 80 : lowestCrossed <= 50 ? 50 : 30;
+        candidates.push({
+          priority: basePriority - spec.order,
+          trigger: isLow ? "quota-low" : "quota-milestone",
+          kind: isLow ? "low" : "tier",
+          windowKey: spec.key,
+          windowLabel: spec.label,
+          prev,
+          current: val,
+          tier: lowestCrossed,
+        });
+      }
+    }
+
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => b.priority - a.priority);
+    const { priority: _p, ...best } = candidates[0];
+    return best;
+  }
 }
 
 class AwayTracker {
@@ -751,11 +902,13 @@ class AwayTracker {
 module.exports = {
   AISentinel,
   AwayTracker,
+  QuotaMilestoneTracker,
   buildCompactContext,
   buildIdleActivityPrompt,
   detectManualIntents,
   sanitizeMoodSnapshot,
   formatMoodContextParts,
+  formatQuotaFullness,
   tryLocalFastReply,
   localDateKey,
   isWithinQuietHours,

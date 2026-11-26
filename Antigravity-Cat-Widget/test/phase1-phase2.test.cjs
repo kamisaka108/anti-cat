@@ -253,7 +253,8 @@ test("AIProvider & AICompanion support Gemini AI Studio, Ollama, OpenAI-compatib
   assert.equal(lastReq.body.generationConfig.maxOutputTokens, 1024);
   assert.equal(lastReq.body.generationConfig.thinkingConfig.thinkingLevel, "LOW");
   assert(lastReq.body.systemInstruction.parts[0].text.includes("自称本小姐"));
-  assert(lastReq.body.systemInstruction.parts[0].text.includes("不超过 65 个字"));
+  assert(lastReq.body.systemInstruction.parts[0].text.includes("不超过 85 个字"));
+  assert(lastReq.body.systemInstruction.parts[0].text.includes("Antigravity"));
 
   await generatePetReply({
     provider: "gemini-ai-studio",
@@ -2124,4 +2125,84 @@ test("v1.7.9: Claude/GPT (3P) 5h quota window flows through QuotaFreshness and l
   assert(locMsg.includes("地区不受支持") && !locMsg.includes("{"));
   const keyMsg = classifyHttpError(400, "AI Studio", '{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}');
   assert(keyMsg.includes("API Key 无效") && !keyMsg.includes("{"));
+});
+
+test("v1.8.0: persona limit expands to 1200 chars with desktop world anchor, QuotaMilestoneTracker handles 85/50/20 + refresh with hysteresis", () => {
+  const { QuotaMilestoneTracker, formatQuotaFullness } = require("../src/domain/ai-sentinel.cjs");
+  const { buildSystemPrompt } = require("../src/adapters/ai-provider.cjs");
+
+  // 1. Persona limit supports >320 chars (up to 1200) without truncating custom world-view prompts.
+  const longPersona = "你是寄宿在桌面与 Antigravity 的阿喵。" + "软萌傲娇聪明但懒。".repeat(45);
+  assert(longPersona.length > 400 && longPersona.length < 1200);
+  const sm = new SettingsManager(path.join(tmpDir(), "persona-settings.json"));
+  sm.update({ aiPersonaPrompt: longPersona });
+  assert.equal(sm.get("aiPersonaPrompt"), longPersona);
+  assert.equal(sm.get("aiCustomPersonaBackup"), longPersona);
+  const sysPrompt = buildSystemPrompt(longPersona);
+  assert(sysPrompt.includes(longPersona), "Long persona up to 1200 chars must not be truncated at 320");
+  assert(sysPrompt.includes("猫粮") && sysPrompt.includes("Antigravity"));
+
+  // 2. QuotaMilestoneTracker: baseline init is silent, tracks 5h independently of lower weekly, fires 85/50/20 + refresh with hysteresis.
+  const tracker = new QuotaMilestoneTracker();
+  const mkSnap = (fiveHour, weekly, extra = {}) => ({
+    status: "ready",
+    online: true,
+    cached: false,
+    stale: false,
+    fiveHour,
+    weekly,
+    ...extra,
+  });
+
+  // Cold start at 92% 5h / 51% weekly -> silent baseline.
+  assert.equal(tracker.observe(mkSnap(92, 51)), null);
+  // Cached/offline sample ignored.
+  assert.equal(tracker.observe(mkSnap(10, 10, { cached: true })), null);
+  // 5h crosses 85% even while weekly is already 51%.
+  const ev85 = tracker.observe(mkSnap(84, 51));
+  assert.equal(ev85?.trigger, "quota-milestone");
+  assert.equal(ev85?.windowKey, "fiveHour");
+  assert.equal(ev85?.tier, 85);
+  // Small jitter around 85% (84 -> 87 -> 83) must not re-fire due to +8% hysteresis.
+  assert.equal(tracker.observe(mkSnap(87, 51)), null);
+  assert.equal(tracker.observe(mkSnap(83, 51)), null);
+  // Crossing 50% fires quota-milestone (50).
+  const ev50 = tracker.observe(mkSnap(49, 51));
+  assert.equal(ev50?.trigger, "quota-milestone");
+  assert.equal(ev50?.tier, 50);
+  // Crossing 20% fires quota-low (20).
+  const ev20 = tracker.observe(mkSnap(18, 51));
+  assert.equal(ev20?.trigger, "quota-low");
+  assert.equal(ev20?.tier, 20);
+  // Refreshing back to 100% fires quota-refreshed and re-arms downward tiers!
+  const evRef = tracker.observe(mkSnap(100, 51));
+  assert.equal(evRef?.trigger, "quota-refreshed");
+  assert.equal(evRef?.windowKey, "fiveHour");
+  assert.equal(evRef?.prev, 18);
+  assert.equal(evRef?.current, 100);
+  // Single big jump skipping 85 and 50 emits only lowest crossed tier (50) once.
+  const evJump = tracker.observe(mkSnap(46, 51));
+  assert.equal(evJump?.trigger, "quota-milestone");
+  assert.equal(evJump?.tier, 50);
+  // 3P tracking obeys includeThirdParty flag.
+  assert.equal(tracker.observe(mkSnap(46, 51, { thirdParty5h: 95 }), { includeThirdParty: true }), null);
+  const ev3p = tracker.observe(mkSnap(46, 51, { thirdParty5h: 82 }), { includeThirdParty: true });
+  assert.equal(ev3p?.windowKey, "thirdParty5h");
+  assert.equal(ev3p?.tier, 85);
+
+  // 3. Fullness context & AISentinel proactive gates for quota-milestone / quota-refreshed.
+  assert.equal(formatQuotaFullness(51, { fiveHour: 95, weekly: 51 }), "猫粮状态=吃饱元气(95%)");
+  assert.equal(formatQuotaFullness(51, { fiveHour: 14, weekly: 51 }), "猫粮状态=快饿扁了(14%)");
+
+  const casual = buildCompactContext({ trigger: "manual", userQuestion: "今晚吃火锅怎么样", lowestQuota: 70, quotaWindows: { fiveHour: 90, weekly: 70 } });
+  assert.equal(casual.includes("猫粮状态"), false, "Unrelated casual chat must not inject quota noise");
+  const refreshChat = buildCompactContext({ trigger: "manual", userQuestion: "antigravity 额度刷新啦", lowestQuota: 51, quotaWindows: { fiveHour: 100, weekly: 51 } });
+  assert(refreshChat.includes("猫粮状态=吃饱元气(100%)") && refreshChat.includes("Gemini5h=100%"));
+  const refreshProactive = buildCompactContext({ trigger: "quota-refreshed", quotaEvent: evRef });
+  assert(refreshProactive.includes("猫粮大餐到账") && refreshProactive.includes("18%回升到100%"));
+
+  const sent = new AISentinel({ now: () => new Date("2026-11-26T15:00:00").getTime() });
+  const cfg = { aiEnabled: true, aiProactiveOn: true, aiCooldownMinutes: 8, aiDailyMaxCalls: 40 };
+  assert.equal(sent.evaluateProactive({ settings: cfg, eventKind: "quota-milestone" }).trigger, true);
+  assert.equal(sent.evaluateProactive({ settings: cfg, eventKind: "quota-refreshed" }).trigger, true);
 });

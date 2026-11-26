@@ -509,6 +509,8 @@
     "task-complete": "任务完成",
     "task-error": "任务报错",
     "quota-low": "低额提醒",
+    "quota-milestone": "猫粮播报",
+    "quota-refreshed": "额度刷新",
     "away-nudge": "切回问候",
     "late-night-care": "熬夜关怀",
     "work-break-care": "久坐提醒",

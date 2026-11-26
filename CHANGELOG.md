@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.8.0 · 桌面工作台世界观底座、1200 字人设支持、8 档实时情绪徽章与多档额度/刷新播报 / 2026-11-26
+
+- **桌面工作台世界观底座与 1200 字人设扩容（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)）**：
+  - 将“寄宿在电脑桌面与 Antigravity 工作台、模型额度即猫粮/小鱼干/星辰能量、不自称 AI/程序”写入默认系统底座，并同步优化默认人设；
+  - 将 `aiPersonaPrompt` 与 `aiCustomPersonaBackup` 字数上限由 `320` 扩至 `1200` 字（设置框扩展至 5 行），单条聊天回复指导长度放宽至 `85` 字、轻实况人设切片放宽至 `280` 字。
+- **多档额度节点播报（`85% / 50% / 20%`）、刷新回满感知与猫粮饱腹状态注入（[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：
+  - 新增 `QuotaMilestoneTracker`，独立跟踪 `Gemini 5 小时`、`Gemini 1 周`（及开启 3P 时的 `Claude/GPT 5 小时 / 1 周`），支持冷启动静默建基、跳过离线缓存、`+8%` 回滞防抖与单步跨多档合并，在跨越 `85% / 50%` 触发 `quota-milestone`、跌破 `20%` 触发 `quota-low`、大幅回升回满触发 `quota-refreshed`；
+  - 新增 `formatQuotaFullness()`，日常聊天涉及 Antigravity / 模型 / 额度 / 刷新或低额饥饿时按需注入极简「猫粮饱腹状态」；调用记录抽屉同步支持「猫粮播报 / 额度刷新」中文来源标签。
+- **弹窗右上角情绪徽章扩充至 8 档并与动作实时同步（[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 将 8 组 `[act:...]` 动作标签直接映射为 `开心 / 得意 / 害羞 / 傲娇 / 委屈 / 思索 / 元气 / 犯困` 8 档情绪徽章，并在多段动作台本演出切换时同步更新右上角徽章；同步新增 `猫粮告急 / 猫粮播报 / 大餐到账` 标题与「打开额度页」快捷按钮。
+- **测试与验收**：单元测试扩充至 **90 项**全绿，Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查，受控夹具模式）全绿。
+
 ## 1.7.9 · 修复 AI 失败白扣额度、新增轻量调用流水与补全 Claude / GPT 5 小时双周期额度 / 2026-11-26
 
 - **修复 AI 请求失败白扣今日额度与后台 90 秒空转重试（[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)）**：

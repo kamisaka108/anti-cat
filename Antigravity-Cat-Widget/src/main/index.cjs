@@ -12,7 +12,7 @@ const { CharacterPack } = require("../domain/character-pack.cjs");
 const { TaskNoticePolicy } = require("../domain/task-notice-policy.cjs");
 const { effectiveQuotaValues } = require("../renderer/quota-freshness.js");
 const { AICompanion } = require("../domain/ai-companion.cjs");
-const { AISentinel, AwayTracker, sanitizeMoodSnapshot, tryLocalFastReply } = require("../domain/ai-sentinel.cjs");
+const { AISentinel, AwayTracker, QuotaMilestoneTracker, sanitizeMoodSnapshot, tryLocalFastReply } = require("../domain/ai-sentinel.cjs");
 const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
 const { AIMemoryStore, CareMonitor } = require("../domain/ai-memory.cjs");
 const { AlarmManager, parseLocalAlarmIntent } = require("../domain/alarm-manager.cjs");
@@ -60,7 +60,7 @@ if (!app.requestSingleInstanceLock()) {
   let artShift = 0;
   let artShiftY = 0;
   let recentErrorTimestamps = [];
-  let prevLowestQuota = null;
+  const quotaMilestones = new QuotaMilestoneTracker();
 
   const foreground = new ForegroundMonitor();
   const quotaAdapter = new HostQuotaAdapter();
@@ -451,7 +451,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   }
 
-  async function maybeTriggerProactiveAI(triggerKind, awayInfo = null, careInfo = null) {
+  async function maybeTriggerProactiveAI(triggerKind, awayInfo = null, careInfo = null, quotaEvent = null) {
     const s = settings.getAll();
     if (!s.aiEnabled || !s.aiProactiveOn) return;
     const res = await companion.runQuery({
@@ -459,6 +459,8 @@ if (!app.requestSingleInstanceLock()) {
       trigger: triggerKind,
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
+      quotaWindows: quotaAdapter.snapshot,
+      quotaEvent,
       awayInfo,
       careInfo,
     });
@@ -498,10 +500,14 @@ if (!app.requestSingleInstanceLock()) {
     if (["idle", "warning"].includes(sm.persistentState)) {
       sm.setPersistentState(typeof low === "number" && low <= 20 ? "warning" : "idle");
     }
-    if (typeof low === "number" && low <= 15 && (prevLowestQuota === null || prevLowestQuota > 15)) {
-      maybeTriggerProactiveAI("quota-low").catch(() => {});
+    if (!settings.get("manualQuota")) {
+      const milestone = quotaMilestones.observe(quotaAdapter.snapshot, {
+        includeThirdParty: Boolean(settings.get("showThirdPartyQuota")),
+      });
+      if (milestone) {
+        maybeTriggerProactiveAI(milestone.trigger, null, null, milestone).catch(() => {});
+      }
     }
-    if (typeof low === "number") prevLowestQuota = low;
   }
 
   function bounds(size = settings.get("scale")) {
@@ -1079,6 +1085,7 @@ if (!app.requestSingleInstanceLock()) {
       userQuestion: question || "现在怎么样？",
       contextSummary: adapter.getContextSummary(),
       lowestQuota: getLowestQuota(),
+      quotaWindows: quotaAdapter.snapshot,
       moodSnapshot,
     });
     if (!res?.ok && res?.reason === "daily-budget-exhausted") {
@@ -1100,6 +1107,7 @@ if (!app.requestSingleInstanceLock()) {
       userQuestion: "用一句话和主人打个招呼，证明接口通畅。",
       contextSummary: {},
       lowestQuota: getLowestQuota(),
+      quotaWindows: quotaAdapter.snapshot,
     });
     if (res?.ok && res.reply) {
       send("widget:ai-reply", { ...res.reply, sourceTitle: `✦ ${s.petName || "小猫"} · 连通测试` });

@@ -97,9 +97,26 @@
     proud: "得意",
     thinking: "思索",
     shy: "害羞",
-    worry: "关心",
+    worry: "委屈",
     idle: "陪伴",
   };
+
+  const ACT_MOOD_LABELS = {
+    happy: "开心",
+    proud: "得意",
+    shy: "害羞",
+    angry: "傲娇",
+    worry: "委屈",
+    think: "思索",
+    cheer: "元气",
+    sleepy: "犯困",
+  };
+
+  function resolveToastMoodLabel(mood, cues = []) {
+    const primaryAct = Array.isArray(cues) && cues.length ? cues[0]?.act : null;
+    if (primaryAct && ACT_MOOD_LABELS[primaryAct]) return ACT_MOOD_LABELS[primaryAct];
+    return AI_MOOD_LABELS[mood] || "";
+  }
 
   const ACT_TAG_POOLS = {
     happy: ["点击回应-开心跃动", "点击回应-元气挥手", "悠闲哼歌"],
@@ -1268,9 +1285,19 @@
       return;
     }
 
+    const updateBadgeForAct = (act) => {
+      const label = act && ACT_MOOD_LABELS[act];
+      const badgeEl = $("ai-toast-mood");
+      if (label && badgeEl) {
+        badgeEl.textContent = label;
+        badgeEl.hidden = false;
+      }
+    };
+
     if (reduced) {
       bodyEl.textContent = text;
       const finalCue = resolvedCues[resolvedCues.length - 1];
+      updateBadgeForAct(finalCue.act);
       triggerOneShot(finalCue.actionId, { priority: "ai", withAudio: false });
       return;
     }
@@ -1278,6 +1305,7 @@
     // Single immediate cue at start of sentence: display text cleanly and play directly.
     if (resolvedCues.length === 1 && resolvedCues[0].charOffset <= 2) {
       bodyEl.textContent = text;
+      updateBadgeForAct(resolvedCues[0].act);
       triggerOneShot(resolvedCues[0].actionId, { priority: "ai", withAudio: false });
       return;
     }
@@ -1309,12 +1337,14 @@
           if (activeToastScript !== script || snapshot?.state === "dragged" || $("ai-toast").hidden) return;
           script.lastTriggeredIndex = idx;
           script.lastCueStartedAt = Date.now();
+          updateBadgeForAct(cue.act);
           triggerOneShot(cue.actionId, { priority: "ai", withAudio: false });
         }, MIN_CUE_HOLD_MS - elapsed);
         return;
       }
       script.lastTriggeredIndex = idx;
       script.lastCueStartedAt = Date.now();
+      updateBadgeForAct(cue.act);
       triggerOneShot(cue.actionId, { priority: "ai", withAudio: false });
     };
 
@@ -1627,7 +1657,7 @@
         },
       ];
     }
-    if (trigger === "quota-low") {
+    if (trigger === "quota-low" || trigger === "quota-milestone" || trigger === "quota-refreshed") {
       return [
         {
           label: "打开额度页",
@@ -1755,7 +1785,7 @@
     aiToastLastState = { durationMs };
     $("ai-toast-title").textContent = title || `✦ ${petName()}回话`;
     const badge = $("ai-toast-mood");
-    const moodText = AI_MOOD_LABELS[mood];
+    const moodText = resolveToastMoodLabel(mood, cues);
     badge.textContent = moodText || "";
     badge.hidden = !moodText;
     if (runScript) {
@@ -2705,7 +2735,9 @@
       "late-night-care": `✦ ${p} · 熬夜查岗`,
       "work-break-care": `✦ ${p} · 喝水休息`,
       "app-switch-tease": `✦ ${p} · 抓到摸鱼`,
-      "quota-low": `✦ ${p} · 额度提醒`,
+      "quota-low": `✦ ${p} · 猫粮告急`,
+      "quota-milestone": `✦ ${p} · 猫粮播报`,
+      "quota-refreshed": `✦ ${p} · 大餐到账`,
     };
     const defaultTitle = triggerTitles[reply.trigger] || `✦ ${p} · 主动搭话`;
     showAiToast({
