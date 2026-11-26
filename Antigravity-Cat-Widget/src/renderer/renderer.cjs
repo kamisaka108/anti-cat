@@ -79,6 +79,7 @@
   let dialTickTimer = null;
   let dialStatusMsg = "";
   let dialStatusTimer = null;
+  let lastDialClockText = "";
   let aiAsking = false;
   let localPageSaves = 0;
   let aiToastTimer = null;
@@ -932,7 +933,7 @@
       }
     }
     if ($("alarm-btn")) $("alarm-btn").dataset.hasAlarm = String(Boolean(soonest));
-    if ($("alarm-dial-time")) $("alarm-dial-time").textContent = timeText;
+    renderDialOdometer($("alarm-dial-time"), timeText);
     if ($("alarm-dial-sub")) $("alarm-dial-sub").textContent = subText;
 
     for (const btn of document.querySelectorAll("[data-dial-min]")) {
@@ -955,6 +956,68 @@
     syncDialTimer();
   }
 
+  function renderDialOdometer(el, nextText) {
+    if (!el) return;
+    const text = String(nextText || "");
+    if (snapshot?.settings?.reducedMotion) {
+      el.textContent = text;
+      lastDialClockText = text;
+      return;
+    }
+    const prevText = lastDialClockText;
+    const prevNum = Number.parseInt(prevText.replace(/\D/g, ""), 10);
+    const nextNum = Number.parseInt(text.replace(/\D/g, ""), 10);
+    const rollClass = Number.isFinite(prevNum) && Number.isFinite(nextNum) && nextNum < prevNum ? "is-roll-down" : "is-roll-up";
+
+    if (el.childElementCount !== text.length) {
+      el.textContent = "";
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const isDigit = ch >= "0" && ch <= "9";
+        const slot = document.createElement("span");
+        slot.className = isDigit ? "agy-odo-ch agy-odo-digit" : "agy-odo-ch agy-odo-sep";
+        slot.dataset.ch = ch;
+        const inner = document.createElement("span");
+        inner.className = "agy-odo-in";
+        inner.textContent = ch;
+        slot.append(inner);
+        el.append(slot);
+      }
+      lastDialClockText = text;
+      return;
+    }
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const slot = el.children[i];
+      if (!slot || slot.dataset.ch === ch) continue;
+      const oldCh = slot.dataset.ch || "";
+      slot.dataset.ch = ch;
+      const isDigit = ch >= "0" && ch <= "9";
+      clearTimeout(slot._odoTimer);
+      for (const stale of slot.querySelectorAll(".agy-odo-out")) stale.remove();
+      slot.className = isDigit ? "agy-odo-ch agy-odo-digit" : "agy-odo-ch agy-odo-sep";
+      const live = slot.querySelector(".agy-odo-in") || slot.firstElementChild;
+      if (isDigit && prevText && oldCh) {
+        const ghost = document.createElement("span");
+        ghost.className = "agy-odo-out";
+        ghost.setAttribute("aria-hidden", "true");
+        ghost.textContent = oldCh;
+        slot.append(ghost);
+      }
+      if (live) live.textContent = ch;
+      if (isDigit && prevText) {
+        void slot.offsetWidth;
+        slot.classList.add(rollClass);
+        slot._odoTimer = setTimeout(() => {
+          for (const ghost of slot.querySelectorAll(".agy-odo-out")) ghost.remove();
+          slot.classList.remove("is-roll-up", "is-roll-down");
+        }, 380);
+      }
+    }
+    lastDialClockText = text;
+  }
+
   function render() {
     if (!snapshot) return;
     const s = snapshot.settings;
@@ -966,10 +1029,14 @@
       spriteWidth: Math.round(((snapshot.displayScale || s.scale) * 0.92 * 16) / 9),
       spriteHeight: Math.round((snapshot.displayScale || s.scale) * 0.92),
     };
+    const shiftY = Number(snapshot.artShiftY) || 0;
     mascot.style.setProperty("--agy-width", (snapshot.displayScale || s.scale) + "px");
     mascot.style.setProperty("--agy-height", spriteSize.spriteHeight + "px");
     mascot.style.setProperty("--agy-canvas-width", spriteSize.spriteWidth + "px");
     mascot.style.setProperty("--agy-shift", (snapshot.artShift || 0) + "px");
+    mascot.style.setProperty("--agy-shift-y", shiftY + "px");
+    mascot.dataset.bubblePos = shiftY <= -160 ? "below" : shiftY <= -95 ? "tight" : "";
+    mascot.dataset.nearTop = shiftY <= -300 ? "true" : "false";
     mascot.dataset.state = snapshot.state;
     mascot.dataset.dock = snapshot.dockSide || "";
     mascot.dataset.facing = snapshot.facing || "left";
@@ -1589,6 +1656,9 @@
     const clampedViewportLeft = Math.max(8, Math.min(window.innerWidth - toastWidth - 8, idealViewportLeft));
     toast.style.left = Math.round(clampedViewportLeft - rect.left) + "px";
     toast.style.right = "auto";
+    const below = mascot.dataset.bubblePos === "below";
+    const availH = below ? window.innerHeight - rect.bottom - 28 : rect.top - 22;
+    toast.style.maxHeight = Math.max(148, Math.min(318, Math.floor(availH))) + "px";
   }
 
   function hideAiToast() {
@@ -1727,6 +1797,11 @@
     markUserInteraction();
     clearTimeout(autoHide);
     clearTimeout(aiToastTimer);
+    const sendBtn = fromToast ? $("ai-toast-send") : $("ai-send");
+    if (sendBtn) {
+      sendBtn.classList.remove("is-returning");
+      sendBtn.dataset.sending = "true";
+    }
     if (fromToast) {
       $("ai-toast-send").disabled = true;
       $("ai-toast-meta").textContent = "本喵正在想怎么回你…";
@@ -1796,6 +1871,15 @@
     } finally {
       aiAsking = false;
       $("ai-toast-send").disabled = false;
+      for (const b of [$("ai-send"), $("ai-toast-send")]) {
+        if (!b) continue;
+        const wasSending = b.dataset.sending === "true";
+        b.dataset.sending = "false";
+        if (wasSending && !snapshot?.settings?.reducedMotion) {
+          b.classList.add("is-returning");
+          setTimeout(() => b.classList.remove("is-returning"), 280);
+        }
+      }
       armBubble();
       armAiToast();
       render();
@@ -2746,9 +2830,14 @@
   api.onPatrolPose?.((pose) => {
     if (!snapshot || !pose) return;
     snapshot.artShift = pose.artShift;
+    if (Number.isFinite(pose.artShiftY)) snapshot.artShiftY = pose.artShiftY;
     snapshot.facing = pose.facing || snapshot.facing;
     snapshot.patrol = pose.patrol;
+    const shiftY = Number(snapshot.artShiftY) || 0;
     mascot.style.setProperty("--agy-shift", (pose.artShift || 0) + "px");
+    mascot.style.setProperty("--agy-shift-y", shiftY + "px");
+    mascot.dataset.bubblePos = shiftY <= -160 ? "below" : shiftY <= -95 ? "tight" : "";
+    mascot.dataset.nearTop = shiftY <= -300 ? "true" : "false";
     mascot.dataset.facing = snapshot.facing || "left";
     if (!$("ai-toast").hidden) positionAiToast();
     syncSprite();

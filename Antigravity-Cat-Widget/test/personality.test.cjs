@@ -83,3 +83,23 @@ test('explicit host docking stays at the same side after resizing',()=>{
  assert.equal(side==='left'?p.visualX:p.visualX+p.scale,side==='left'?area.x:area.x+area.width);
  }
 });
+
+test('vertical drag reaches top edge continuously via artShiftY without invisible ceiling wall',()=>{
+ const {characterPlacement,hostPlacement,widgetBounds}=require('../src/domain/host-visibility.cjs');
+ const area={x:100,y:50,width:1200,height:900},size=280,dim=widgetBounds(size);
+ const headroom=dim.height-dim.spriteHeight;
+ // Dragging all the way to the very top of area pins window at area.y and shifts character up by -headroom so visualY === area.y.
+ const topPos=characterPlacement(area,size,dim,area.x+300,area.y-headroom-200);
+ assert.equal(topPos.bounds.y,area.y);
+ assert.equal(topPos.artShiftY,-headroom);
+ assert.equal(topPos.visualY,area.y);
+ // Round-trip through hostOffsetY restores the exact top visual position cleanly.
+ const savedOffsetY=Math.max(0,area.y+area.height-(topPos.bounds.y+topPos.artShiftY)-dim.height);
+ const restored=hostPlacement({kind:'host',bounds:area},size,area.x+area.width-topPos.visualX-size,savedOffsetY);
+ assert.equal(restored.bounds.y,area.y);
+ assert.equal(restored.artShiftY,-headroom);
+ assert.equal(restored.visualY,area.y);
+ // Normal bottom placement keeps artShiftY === 0.
+ const bottomPos=characterPlacement(area,size,dim,area.x+300,area.y+area.height-dim.height);
+ assert.equal(bottomPos.artShiftY,0);
+});

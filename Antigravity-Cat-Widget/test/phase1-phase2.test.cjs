@@ -1867,3 +1867,78 @@ test("v1.7.6: away-nudge isolates stale manual history & old habits, rotates ang
   assert(caughtTimeout && caughtTimeout.isTimeout === true);
   assert(TIMEOUT_PET_LINES.includes(caughtTimeout.message));
 });
+
+test("v1.7.7: full-window 2D multi-zone roaming glides diagonally to top/mid perches, picks zone-matched actions, and varies edge heights", () => {
+  const {
+    AwayPatrolController,
+    TOP_ROAM_ACTION_IDS,
+    MID_ROAM_ACTION_IDS,
+    BOTTOM_MISCHIEF_ACTION_IDS,
+    pickRoamZone,
+  } = require("../src/domain/away-patrol.cjs");
+  const { widgetBounds, characterPlacement } = require("../src/domain/host-visibility.cjs");
+  const pack = new CharacterPack();
+
+  for (const id of [...TOP_ROAM_ACTION_IDS, ...MID_ROAM_ACTION_IDS, ...BOTTOM_MISCHIEF_ACTION_IDS]) {
+    assert(pack.getAction(id), `Missing multi-zone roam action: ${id}`);
+  }
+  assert.equal(pickRoamZone(() => 0.1), "bottom");
+  assert.equal(pickRoamZone(() => 0.5), "top");
+  assert.equal(pickRoamZone(() => 0.85), "mid");
+
+  let fakeNow = new Date("2026-11-25T15:00:00").getTime();
+  const area = { x: 0, y: 0, width: 1400, height: 900 };
+  const size = 240;
+  const dim = widgetBounds(size);
+  const homeY = area.y + area.height - dim.height; // bottom edge
+  const homeAnchor = { visualX: area.width - size, y: homeY, dockSide: "right", facing: "right" };
+
+  // Top-zone roam: glides diagonally upward into upper 25% of window and plays a top-zone action (swing/lantern/kite...).
+  const topPatrol = new AwayPatrolController({ now: () => fakeNow, stepPx: 45, returnStepPx: 55 });
+  const startedTop = topPatrol.startVisiblePatrol({ area, size, homeAnchor, behavior: "patrol", zone: "top", random: () => 0.4 });
+  assert.equal(startedTop.phase, "wandering");
+  assert.equal(startedTop.roamZone, "top");
+
+  let topTick;
+  for (let i = 0; i < 80; i++) {
+    fakeNow += 100;
+    topTick = topPatrol.tick({ returnMode: "auto" });
+    if (topTick.stopTimer) break;
+  }
+  assert.equal(topTick.phase, "mischief");
+  assert(TOP_ROAM_ACTION_IDS.includes(topTick.action.actionId));
+  const topPlaced = characterPlacement(area, size, dim, topTick.visualX, topTick.y);
+  assert(topPlaced.visualY <= area.y + Math.round((area.height - dim.spriteHeight) * 0.25), `Top perch should be in upper 25%: visualY=${topPlaced.visualY}`);
+  assert(topPlaced.artShiftY < 0, "Top perch uses negative artShiftY without pushing window above area.y");
+
+  // User returns -> startled -> floats diagonally back down to exact home corner.
+  topPatrol.onUserReturned({ area, size });
+  fakeNow += 5200;
+  const startBack = topPatrol.tick({ returnMode: "auto" });
+  assert.equal(startBack.phase, "returning");
+  let backTick;
+  for (let i = 0; i < 80; i++) {
+    fakeNow += 100;
+    backTick = topPatrol.tick({ returnMode: "auto" });
+    if (backTick.arrivedHome) break;
+  }
+  assert.equal(backTick.arrivedHome, true);
+  assert.equal(topPatrol.isActive(), false);
+
+  // Mid-zone hidden return: picks opposite side flank in mid height band and uses a mid-zone action.
+  const midPatrol = new AwayPatrolController({ now: () => fakeNow });
+  midPatrol.markHiddenAwayReady(homeAnchor, () => 0.5);
+  const midSnap = midPatrol.onUserReturned({ area, size, behavior: "patrol", zone: "mid", random: () => 0.5 });
+  assert.equal(midSnap.phase, "caught");
+  assert.equal(midSnap.roamZone, "mid");
+  assert(MID_ROAM_ACTION_IDS.includes(midPatrol.mischiefActionId));
+  const midPlaced = characterPlacement(area, size, dim, midSnap.visualX, midSnap.y);
+  assert(midSnap.visualX < area.width * 0.35, `Mid flank from right anchor should stay on left flank: visualX=${midSnap.visualX}`);
+  assert(midPlaced.visualY > area.y + 120 && midPlaced.visualY < area.y + area.height - dim.spriteHeight - 120);
+
+  // Multi-height edge-peek: low roll picks upper side edge (ratio ~0.16) rather than always staying at bottom corner.
+  const highEdge = new AwayPatrolController({ now: () => fakeNow });
+  const tuckedHigh = highEdge.startVisiblePatrol({ area, size, homeAnchor, behavior: "edge-peek", random: () => 0.1 });
+  assert.equal(tuckedHigh.phase, "edge-tuck");
+  assert(tuckedHigh.y < homeY - 200, `High edge peek should tuck well above bottom corner: y=${tuckedHigh.y}, homeY=${homeY}`);
+});

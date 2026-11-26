@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.7.7 · 消除顶部拖动空气墙与气泡自动下翻、第二批星晶 UI 微交互与全窗口二维多区域漫游 / 2026-11-26
+
+- **消除顶部 `360px` 拖动空气墙 + 高位气泡自动下翻（[host-visibility.cjs](Antigravity-Cat-Widget/src/domain/host-visibility.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：
+  - 引入垂直内偏量 `artShiftY`，在保持透明窗口严守宿主/工作区边界的前提下，允许角色顺滑拖动直抵屏幕/窗口最顶沿（`visualY = area.y`），并在宿主与桌面双模式下精确持久还原位置；
+  - 当角色位于窗口上方区域时，主气泡、番茄时钟与回复弹窗自动切换至角色脚下展开（思考圆点同步朝上指向），并在接近顶沿时微调拖拽标签高度，杜绝高位裁切。
+- **第二批星晶 UI 微交互升级（[settings.css](Antigravity-Cat-Widget/src/renderer/settings.css)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - **设置页星晶果冻拉伸开关（`07 Stretch Toggle`）+ 人设芯片果冻微弹（`13 Jelly Pad`）**：复选框全面升级为星紫渐变滑动开关，每次轻点切换均触发明显的途中拉长 → 越位轻弹 → 外圈光晕微闪动效；人设预设胶囊同步增强按压回弹手感。
+  - **番茄时钟双层垂直滚轮翻字（`29 Odometer`）**：改用“旧数字滚出 + 新数字滚入”双层 `360ms` 滚轮结构并叠加柔和上下淡出遮罩，拨盘调时与倒计时跳秒清晰呈现机械翻字质感（同时保持 `textContent` 纯净）。
+  - **发送按钮纸飞机起飞（`09 Paper Plane`）+ 快捷回复栏弹性张开（`28 Rubber Search`）**：气泡第 5 页与弹窗回复发送按钮换为纸飞机矢量图标，发送时斜向起飞并在回包后轻盈滑回归位；点「接着聊」展开输入栏自带弹性张开动效。所有新增动效均完整支持「减少动态」静默降级。
+- **全窗口二维多区域漫游与多高度贴边偷看/打盹（[away-patrol.cjs](Antigravity-Cat-Widget/src/domain/away-patrol.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)）**：
+  - 离开 Antigravity `6–10` 分钟后不再局限于窗口底边，支持沿二维对角线轻飘升往 **顶栏高空区**（`荡秋千` / `放风筝` / `放孔明灯` / `吹气球` / `萌化小幽灵` / `星星精灵现世` / `嘟嘴吹泡泡特效`）、**中段侧栏区**（优先选对侧边栏避开中央编辑区，搭配 `骑木马` / `原地专心玩魔方` / `下五子棋` / `小提琴演奏` / `凭空生花` / `蝴蝶蜜蜂环绕头顶开花` / `写代码`）与 **底部经典捣乱区**；
+  - 贴边半藏偷看与贴边打盹同步扩展至左/右边缘 **上 · 中 · 下 3 档随机高度**；切回后先吓一跳再斜向飞回原角落（或按设置留在原地待手动拎回）。
+- **测试与验收**：单元测试扩充至 **87 项**全绿（新增顶部无空气墙垂直偏移与二维多区域漫游专项测试），Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查，受控夹具模式）全绿。
+
 ## 1.7.6 · 首批星晶 UI 微交互、自定义小猫昵称、回归问候去滞留修复与番茄钟星晶铃声 / 2026-11-24
 
 - **首批 UI 微交互落地与手感精修（[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)、[index.html](Antigravity-Cat-Widget/src/renderer/index.html)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)）**：

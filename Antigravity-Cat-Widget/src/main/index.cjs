@@ -58,6 +58,7 @@ if (!app.requestSingleInstanceLock()) {
   let facing = "right";
   let dockSide = "";
   let artShift = 0;
+  let artShiftY = 0;
   let recentErrorTimestamps = [];
   let prevLowestQuota = null;
 
@@ -111,6 +112,7 @@ if (!app.requestSingleInstanceLock()) {
     const s = settings.getAll();
     return {
       artShift,
+      artShiftY,
       dockSide,
       quotaWindows: quotaAdapter.snapshot,
       lowestQuota,
@@ -185,7 +187,7 @@ if (!app.requestSingleInstanceLock()) {
     const old = { ...win.getBounds(), ...dim };
     const area = hostArea || screen.getDisplayMatching(old).workArea;
     const visualX = old.x + (old.width - size) / 2 + artShift;
-    return { area, size, dim, visualX, y: old.y, height: dim.height, dockSide, facing };
+    return { area, size, dim, visualX, y: old.y + artShiftY, height: dim.height, dockSide, facing };
   }
 
   function applyPatrolVisualPosition(visualX, y, area, nextFacing) {
@@ -195,6 +197,7 @@ if (!app.requestSingleInstanceLock()) {
     const placement = characterPlacement(area, size, dim, visualX, y);
     win.setBounds(placement.bounds);
     artShift = placement.artShift;
+    artShiftY = placement.artShiftY || 0;
     dockSide = "";
     if (nextFacing) facing = nextFacing;
   }
@@ -213,6 +216,7 @@ if (!app.requestSingleInstanceLock()) {
       const placement = characterPlacement(anchor.area, size, dim, anchor.visualX, anchor.y);
       win.setBounds(placement.bounds);
       artShift = placement.artShift;
+      artShiftY = placement.artShiftY || 0;
       dockSide = anchor.dockSide || "";
       facing = anchor.facing || facing;
     }
@@ -248,12 +252,12 @@ if (!app.requestSingleInstanceLock()) {
       }
       const curArea = hostArea || patrol.homeAnchor?.area || screen.getDisplayMatching(win.getBounds()).workArea;
       if (Number.isFinite(step.visualX) && curArea) {
-        const curY = Number.isFinite(step.y) ? step.y : win.getBounds().y;
+        const curY = Number.isFinite(step.y) ? step.y : win.getBounds().y + artShiftY;
         applyPatrolVisualPosition(step.visualX, curY, curArea, step.facing);
         if (step.phaseChanged) {
           publish();
         } else {
-          send("widget:patrol-pose", { artShift, facing, patrol: patrol.getSnapshotPatrol() });
+          send("widget:patrol-pose", { artShift, artShiftY, facing, patrol: patrol.getSnapshotPatrol() });
         }
       } else if (step.phaseChanged || step.action) {
         publish();
@@ -285,7 +289,8 @@ if (!app.requestSingleInstanceLock()) {
       });
       if (started) {
         if (Number.isFinite(started.visualX)) {
-          applyPatrolVisualPosition(started.visualX, curAnchor.y, curAnchor.area, started.facing);
+          const startY = Number.isFinite(started.y) ? started.y : curAnchor.y;
+          applyPatrolVisualPosition(started.visualX, startY, curAnchor.area, started.facing);
         }
         publish();
         ensurePatrolStepTimer();
@@ -467,14 +472,19 @@ if (!app.requestSingleInstanceLock()) {
     return { width, height };
   }
 
-  function safePosition(x, y, w, h) {
+  function safePosition(x, y, w, h, size = settings.get("scale")) {
+    const dim = widgetBounds(size);
     const area = screen.getDisplayNearestPoint({
       x: Number.isFinite(x) ? x : screen.getPrimaryDisplay().workArea.x,
       y: Number.isFinite(y) ? y : 0,
     }).workArea;
+    const targetX = Number.isFinite(x) ? x : area.x + area.width - w - 18;
+    const targetY = Number.isFinite(y) ? y : area.y + area.height - h - 18;
+    const placement = characterPlacement(area, size, { width: w, height: h, spriteHeight: dim.spriteHeight }, targetX + (w - size) / 2, targetY);
     return {
-      x: Math.round(Number.isFinite(x) ? Math.max(area.x, Math.min(area.x + area.width - w, x)) : area.x + area.width - w - 18),
-      y: Math.round(Number.isFinite(y) ? Math.max(area.y, Math.min(area.y + area.height - h, y)) : area.y + area.height - h - 18),
+      x: placement.bounds.x,
+      y: placement.bounds.y,
+      artShiftY: placement.artShiftY || 0,
     };
   }
 
@@ -507,27 +517,31 @@ if (!app.requestSingleInstanceLock()) {
     hostArea = state.bounds;
     displayScale = placement.scale;
     artShift = placement.artShift;
+    artShiftY = placement.artShiftY || 0;
     dockSide = Math.abs(placement.visualX - hostArea.x) < 2 ? "left" : Math.abs(placement.visualX + displayScale - hostArea.x - hostArea.width) < 2 ? "right" : "";
     facing = patrol.isActive() && patrol.currentFacing
       ? patrol.currentFacing
       : (placement.visualX + displayScale / 2 < hostArea.x + hostArea.width / 2 ? "left" : "right");
 
     let effectivePlacement = placement;
+    const baseEffectiveTop = placement.bounds.y + (placement.artShiftY || 0);
     if (patrol.hiddenSnapPending && canRunAwayPatrol()) {
       patrol.homeAnchor = {
         ...patrol.homeAnchor,
         area: hostArea,
         size: displayScale,
-        y: placement.bounds.y,
+        y: baseEffectiveTop,
         visualX: placement.visualX,
       };
       const snapped = patrol.onUserReturned({ area: hostArea, size: displayScale });
       if (snapped) {
+        const snapY = Number.isFinite(snapped.y) ? snapped.y : baseEffectiveTop;
         effectivePlacement = {
           scale: displayScale,
-          ...characterPlacement(hostArea, displayScale, bounds(displayScale), snapped.visualX, placement.bounds.y),
+          ...characterPlacement(hostArea, displayScale, bounds(displayScale), snapped.visualX, snapY),
         };
         artShift = effectivePlacement.artShift;
+        artShiftY = effectivePlacement.artShiftY || 0;
         dockSide = "";
         facing = snapped.facing;
         ensurePatrolStepTimer();
@@ -536,11 +550,13 @@ if (!app.requestSingleInstanceLock()) {
       if (patrol.isEdgePhase()) {
         patrol.syncEdgeToArea(hostArea, displayScale);
       }
+      const patrolY = Number.isFinite(patrol.currentY) ? patrol.currentY : baseEffectiveTop;
       effectivePlacement = {
         scale: displayScale,
-        ...characterPlacement(hostArea, displayScale, bounds(displayScale), patrol.currentVisualX, placement.bounds.y),
+        ...characterPlacement(hostArea, displayScale, bounds(displayScale), patrol.currentVisualX, patrolY),
       };
       artShift = effectivePlacement.artShift;
+      artShiftY = effectivePlacement.artShiftY || 0;
       dockSide = "";
       if (patrol.currentFacing) facing = patrol.currentFacing;
       if (patrol.needsStepTimer() && !patrolStepTimer) ensurePatrolStepTimer();
@@ -639,7 +655,7 @@ if (!app.requestSingleInstanceLock()) {
     ].join("|");
     if (!oldHostOnly && partial?.hostWindowOnly === true && win) {
       const pos = win.getBounds();
-      settings.update({ x: pos.x, y: pos.y });
+      settings.update({ x: pos.x, y: pos.y + artShiftY });
     }
     settings.update(Object.fromEntries(Object.entries(partial || {}).filter(([k]) => allowed.includes(k))));
     if (!settings.get("aiEnabled") && settings.get("bubblePage") === "ai") {
@@ -657,8 +673,9 @@ if (!app.requestSingleInstanceLock()) {
         const dim = bounds();
         const pos = oldHostOnly
           ? safePosition(settings.get("x"), settings.get("y"), dim.width, dim.height)
-          : safePosition(old.x + old.width - dim.width, old.y + old.height - dim.height, dim.width, dim.height);
-        win.setBounds({ ...pos, ...dim });
+          : safePosition(old.x + old.width - dim.width, old.y + artShiftY + old.height - dim.height, dim.width, dim.height);
+        artShiftY = pos.artShiftY || 0;
+        win.setBounds({ x: pos.x, y: pos.y, ...dim });
       }
       win.setAlwaysOnTop(quickChatPinned || (!settings.get("hostWindowOnly") && settings.get("alwaysOnTop")));
       win.setIgnoreMouseEvents(!quickChatPinned && settings.get("clickThrough"), { forward: true });
@@ -715,8 +732,10 @@ if (!app.requestSingleInstanceLock()) {
     }
     const dim = bounds();
     const pos = safePosition(null, null, dim.width, dim.height);
-    win.setBounds({ ...pos, ...dim });
-    settings.update(pos);
+    artShift = 0;
+    artShiftY = pos.artShiftY || 0;
+    win.setBounds({ x: pos.x, y: pos.y, ...dim });
+    settings.update({ x: pos.x, y: pos.y + artShiftY });
     show();
   }
 
@@ -859,9 +878,11 @@ if (!app.requestSingleInstanceLock()) {
   function createWindow() {
     const dim = bounds();
     const pos = safePosition(settings.get("x"), settings.get("y"), dim.width, dim.height);
+    artShiftY = pos.artShiftY || 0;
     win = new BrowserWindow({
       ...dim,
-      ...pos,
+      x: pos.x,
+      y: pos.y,
       frame: false,
       transparent: true,
       hasShadow: false,
@@ -1174,9 +1195,10 @@ if (!app.requestSingleInstanceLock()) {
     }
     const a = hostArea || screen.getDisplayNearestPoint(p).workArea;
     const size = displayScale || settings.get("scale");
-    const placement = characterPlacement(a, size, drag.bounds, drag.visualX + dx, drag.bounds.y + dy);
+    const placement = characterPlacement(a, size, drag.bounds, drag.visualX + dx, drag.effectiveTop + dy);
     win.setBounds(placement.bounds);
     artShift = placement.artShift;
+    artShiftY = placement.artShiftY || 0;
     dockSide = "";
     facing = placement.visualX + size / 2 < a.x + a.width / 2 ? "left" : "right";
     publish();
@@ -1193,10 +1215,11 @@ if (!app.requestSingleInstanceLock()) {
     const placement = characterPlacement(a, size, b, side === "left" ? a.x : a.x + a.width - size, a.y + a.height - b.height);
     win.setBounds(placement.bounds);
     artShift = placement.artShift;
+    artShiftY = placement.artShiftY || 0;
     dockSide = side;
     facing = side;
     if (hostArea) settings.update({ hostOffsetX: side === "left" ? a.width - size : 0, hostOffsetY: 0, hostDock: side });
-    else settings.update({ x: placement.bounds.x, y: placement.bounds.y });
+    else settings.update({ x: placement.bounds.x, y: placement.bounds.y + artShiftY });
     publish();
   }
 
@@ -1215,11 +1238,13 @@ if (!app.requestSingleInstanceLock()) {
       win.setIgnoreMouseEvents(false);
       const start = point || screen.getCursorScreenPoint();
       const dim = bounds(displayScale || settings.get("scale"));
+      const curBounds = win.getBounds();
       drag = {
         point: start,
         last: start,
-        bounds: { ...win.getBounds(), ...dim },
-        visualX: win.getBounds().x + (dim.width - (displayScale || settings.get("scale"))) / 2 + artShift,
+        bounds: { ...curBounds, ...dim },
+        visualX: curBounds.x + (dim.width - (displayScale || settings.get("scale"))) / 2 + artShift,
+        effectiveTop: curBounds.y + artShiftY,
         moved: false,
       };
       sm.handlePointerDown();
@@ -1238,21 +1263,23 @@ if (!app.requestSingleInstanceLock()) {
         const old = { ...win.getBounds(), ...bounds(size) };
         const area = hostArea || screen.getDisplayMatching(old).workArea;
         let visualX = old.x + (old.width - size) / 2 + artShift;
-        let y = old.y;
+        let y = old.y + artShiftY;
         if (settings.get("snap")) ({ visualX, y } = snapToEdges(area, size, old.height, visualX, y));
         const placement = characterPlacement(area, size, old, visualX, y);
         win.setBounds(placement.bounds);
         artShift = placement.artShift;
+        artShiftY = placement.artShiftY || 0;
         dockSide = Math.abs(visualX - area.x) < 2 ? "left" : Math.abs(visualX + size - area.x - area.width) < 2 ? "right" : "";
         facing = visualX + size / 2 < area.x + area.width / 2 ? "left" : "right";
+        const savedTop = placement.bounds.y + artShiftY;
         if (hostArea) {
           settings.update({
             hostDock: dockSide,
             hostOffsetX: Math.max(0, hostArea.x + hostArea.width - placement.visualX - size),
-            hostOffsetY: Math.max(0, hostArea.y + hostArea.height - placement.bounds.y - old.height),
+            hostOffsetY: Math.max(0, hostArea.y + hostArea.height - savedTop - old.height),
           });
         } else {
-          settings.update({ x: placement.bounds.x, y: placement.bounds.y });
+          settings.update({ x: placement.bounds.x, y: savedTop });
         }
       } else if (patrol.needsStepTimer()) {
         ensurePatrolStepTimer();

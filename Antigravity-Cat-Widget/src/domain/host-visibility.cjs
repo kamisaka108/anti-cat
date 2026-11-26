@@ -2,10 +2,14 @@ const {EventEmitter}=require("node:events"),{spawn}=require("node:child_process"
 function validBounds(value){return value&&["x","y","width","height"].every(key=>Number.isSafeInteger(value[key])&&Math.abs(value[key])<100000)&&value.width>0&&value.height>0;}
 function characterPlacement(area,size,dimensions,left,top){
  const gap=(dimensions.width-size)/2;
+ const spriteH=Number.isFinite(dimensions.spriteHeight)?dimensions.spriteHeight:Math.round(size*SPRITE_HEIGHT_RATIO);
+ const headroom=Math.max(0,dimensions.height-spriteH);
  const visualX=Math.max(area.x,Math.min(area.x+area.width-size,left));
  const x=Math.round(Math.max(area.x,Math.min(area.x+area.width-dimensions.width,visualX-gap)));
- const y=Math.round(Math.max(area.y,Math.min(area.y+area.height-dimensions.height,top)));
- return{bounds:{...dimensions,x,y},artShift:visualX-x-gap,visualX};
+ const effectiveTop=Math.max(area.y-headroom,Math.min(area.y+area.height-dimensions.height,top));
+ const y=Math.round(Math.max(area.y,effectiveTop));
+ const artShiftY=Math.round(effectiveTop-y);
+ return{bounds:{width:dimensions.width,height:dimensions.height,x,y},artShift:visualX-x-gap,artShiftY,visualX,visualY:y+headroom+artShiftY};
 }
 function snapToEdges(area,size,height,visualX,y){
  const left=visualX-area.x,right=area.x+area.width-visualX-size,bottom=area.y+area.height-y-height;

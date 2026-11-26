@@ -201,6 +201,13 @@
     const el = $(key);
     if (!el) continue;
     el.addEventListener(el.type === "range" ? "input" : "change", () => {
+      if (el.type === "checkbox") {
+        el.dataset.jelly = el.checked ? "on" : "off";
+        clearTimeout(el._jellyTimer);
+        el._jellyTimer = setTimeout(() => {
+          delete el.dataset.jelly;
+        }, 440);
+      }
       const v =
         el.type === "checkbox"
           ? el.checked
