@@ -675,7 +675,7 @@
       mascot.dataset.action = snapshot.patrol.actionId;
       if (snapshot.patrol.phase === "wandering" || snapshot.patrol.phase === "mischief") {
         player.preload("被吓一跳");
-      } else if (snapshot.patrol.phase === "caught" && snapshot.patrol.walkActionId) {
+      } else if (["caught", "edge-peek", "edge-wake"].includes(snapshot.patrol.phase) && snapshot.patrol.walkActionId) {
         player.preload(snapshot.patrol.walkActionId);
       } else if (snapshot.patrol.phase === "edge-sleep" || snapshot.patrol.phase === "edge-sleep-reveal") {
         player.preload("打瞌睡被惊醒");

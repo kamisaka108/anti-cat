@@ -182,6 +182,39 @@ if (!app.requestSingleInstanceLock()) {
 
   function captureCurrentAnchor() {
     if (!win || win.isDestroyed()) return null;
+    if (settings.get("hostWindowOnly")) {
+      let state = foreground.state;
+      if (state?.bounds) state = { ...state, bounds: screen.screenToDipRect(null, state.bounds) };
+      const placed = hostPlacement(
+        state,
+        settings.get("scale"),
+        settings.get("hostOffsetX"),
+        settings.get("hostOffsetY"),
+        settings.get("hostDock")
+      );
+      if (placed && state?.bounds) {
+        const area = state.bounds;
+        const size = placed.scale;
+        const dim = bounds(size);
+        const homeDock =
+          Math.abs(placed.visualX - area.x) < 2
+            ? "left"
+            : Math.abs(placed.visualX + size - area.x - area.width) < 2
+              ? "right"
+              : "";
+        const homeFacing = placed.visualX + size / 2 < area.x + area.width / 2 ? "left" : "right";
+        return {
+          area,
+          size,
+          dim,
+          visualX: placed.visualX,
+          y: placed.bounds.y + (placed.artShiftY || 0),
+          height: dim.height,
+          dockSide: homeDock,
+          facing: homeFacing,
+        };
+      }
+    }
     const size = displayScale || settings.get("scale");
     const dim = bounds(size);
     const old = { ...win.getBounds(), ...dim };
@@ -195,6 +228,7 @@ if (!app.requestSingleInstanceLock()) {
     const size = displayScale || settings.get("scale");
     const dim = bounds(size);
     const placement = characterPlacement(area, size, dim, visualX, y);
+    hostLayout = null;
     win.setBounds(placement.bounds);
     artShift = placement.artShift;
     artShiftY = placement.artShiftY || 0;
@@ -207,6 +241,7 @@ if (!app.requestSingleInstanceLock()) {
     patrolStepTimer = null;
     const anchor = patrol.homeAnchor;
     patrol.reset();
+    hostLayout = null;
     if (!win || win.isDestroyed()) return;
     if (settings.get("hostWindowOnly")) {
       syncVisibility();
@@ -380,7 +415,8 @@ if (!app.requestSingleInstanceLock()) {
       clearTimeout(patrolTriggerTimer);
       patrolTriggerTimer = null;
       careMonitor.observeForeground(state, null, { hostWindowOnly: settings.get("hostWindowOnly") });
-      if (awayTracker.awayStartedAt !== null && !awayReturnTimer) {
+      const patrolWaitingForReturn = patrol.isActive() && ["wandering", "mischief", "edge-tuck", "edge-sleep"].includes(patrol.phase);
+      if ((awayTracker.awayStartedAt !== null || patrolWaitingForReturn) && !awayReturnTimer) {
         awayReturnTimer = setTimeout(() => {
           awayReturnTimer = null;
           clearTimeout(awaySampleTimer);
@@ -518,10 +554,10 @@ if (!app.requestSingleInstanceLock()) {
     displayScale = placement.scale;
     artShift = placement.artShift;
     artShiftY = placement.artShiftY || 0;
-    dockSide = Math.abs(placement.visualX - hostArea.x) < 2 ? "left" : Math.abs(placement.visualX + displayScale - hostArea.x - hostArea.width) < 2 ? "right" : "";
-    facing = patrol.isActive() && patrol.currentFacing
-      ? patrol.currentFacing
-      : (placement.visualX + displayScale / 2 < hostArea.x + hostArea.width / 2 ? "left" : "right");
+    const homeDockSide = Math.abs(placement.visualX - hostArea.x) < 2 ? "left" : Math.abs(placement.visualX + displayScale - hostArea.x - hostArea.width) < 2 ? "right" : "";
+    const homeFacing = placement.visualX + displayScale / 2 < hostArea.x + hostArea.width / 2 ? "left" : "right";
+    dockSide = homeDockSide;
+    facing = patrol.isActive() && patrol.currentFacing ? patrol.currentFacing : homeFacing;
 
     let effectivePlacement = placement;
     const baseEffectiveTop = placement.bounds.y + (placement.artShiftY || 0);
@@ -532,6 +568,8 @@ if (!app.requestSingleInstanceLock()) {
         size: displayScale,
         y: baseEffectiveTop,
         visualX: placement.visualX,
+        dockSide: homeDockSide,
+        facing: homeFacing,
       };
       const snapped = patrol.onUserReturned({ area: hostArea, size: displayScale });
       if (snapped) {
@@ -547,6 +585,15 @@ if (!app.requestSingleInstanceLock()) {
         ensurePatrolStepTimer();
       }
     } else if (patrol.isActive() && patrol.currentVisualX !== null) {
+      patrol.homeAnchor = {
+        ...patrol.homeAnchor,
+        area: hostArea,
+        size: displayScale,
+        y: baseEffectiveTop,
+        visualX: placement.visualX,
+        dockSide: homeDockSide,
+        facing: homeFacing,
+      };
       if (patrol.isEdgePhase()) {
         patrol.syncEdgeToArea(hostArea, displayScale);
       }
@@ -562,7 +609,7 @@ if (!app.requestSingleInstanceLock()) {
       if (patrol.needsStepTimer() && !patrolStepTimer) ensurePatrolStepTimer();
     }
 
-    const nextLayout = JSON.stringify([state.hostId, state.restoreGeneration, displayScale, hostArea.width, hostArea.height, settings.get("hostOffsetX"), settings.get("hostOffsetY"), settings.get("hostDock")]);
+    const nextLayout = JSON.stringify([state.hostId, state.restoreGeneration, displayScale, hostArea.width, hostArea.height, settings.get("hostOffsetX"), settings.get("hostOffsetY"), settings.get("hostDock"), patrol.isActive()]);
     const nativeTranslation = !patrol.isActive() && state.nativeFollowing && previousArea && hostLayout === nextLayout;
     const layoutChanged = hostLayout !== nextLayout;
     hostLayout = nextLayout;
@@ -724,6 +771,7 @@ if (!app.requestSingleInstanceLock()) {
   function reset() {
     clearPatrolTimers();
     patrol.reset();
+    hostLayout = null;
     if (settings.get("hostWindowOnly")) {
       settings.update({ hostOffsetX: 18, hostOffsetY: 18, hostDock: "" });
       syncVisibility();
@@ -779,7 +827,9 @@ if (!app.requestSingleInstanceLock()) {
       const pos = safePosition(settings.get("x"), settings.get("y"), dim.width, dim.height);
       displayScale = settings.get("scale");
       artShift = 0;
-      win.setBounds({ ...pos, ...dim });
+      artShiftY = pos.artShiftY || 0;
+      hostLayout = null;
+      win.setBounds({ x: pos.x, y: pos.y, ...dim });
       win.setAlwaysOnTop(true);
     }
     if (settings.get("clickThrough")) {
@@ -792,6 +842,7 @@ if (!app.requestSingleInstanceLock()) {
   function releaseQuickChatPin() {
     if (!quickChatPinned) return;
     quickChatPinned = false;
+    hostLayout = null;
     if (!win || win.isDestroyed()) return;
     win.setAlwaysOnTop(!settings.get("hostWindowOnly") && settings.get("alwaysOnTop"));
     win.setIgnoreMouseEvents(settings.get("clickThrough"), { forward: true });
@@ -1208,6 +1259,7 @@ if (!app.requestSingleInstanceLock()) {
     if (!win) return;
     clearPatrolTimers();
     patrol.reset();
+    hostLayout = null;
     if (settings.get("hostWindowOnly")) syncVisibility();
     const size = displayScale || settings.get("scale");
     const b = { ...win.getBounds(), ...bounds(size) };

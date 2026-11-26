@@ -1495,13 +1495,14 @@ test("v1.7 P3: AwayPatrol edge-tuck/peek/sleep integration, TranscriptAdapter co
   let fakeNow = new Date("2026-11-23T15:00:00").getTime();
   const area = { x: 0, y: 0, width: 1200, height: 800 };
 
-  // Edge-tuck -> user returns -> edge-peek (3.2s) -> home.
+  // Edge-tuck -> user returns -> edge-peek (3.2s) -> home (bottom corner completes directly).
   const peekPatrol = new AwayPatrolController({ now: () => fakeNow });
   const tucked = peekPatrol.startVisiblePatrol({
     area,
     size: 220,
     homeAnchor: { visualX: 950, y: 200, dockSide: "", facing: "right" },
     behavior: "edge-peek",
+    random: () => 0.8,
   });
   assert.equal(tucked.phase, "edge-tuck");
   assert.equal(tucked.edgeSide, "right");
@@ -1520,10 +1521,10 @@ test("v1.7 P3: AwayPatrol edge-tuck/peek/sleep integration, TranscriptAdapter co
   assert.equal(donePeek.arrivedHome, true);
   assert.equal(peekPatrol.isActive(), false);
 
-  // Hidden away return -> edge-sleep-reveal -> edge-wake -> home.
+  // Hidden away return -> edge-sleep-reveal -> edge-wake -> home (bottom corner completes directly).
   const sleepPatrol = new AwayPatrolController({ now: () => fakeNow });
   assert.equal(sleepPatrol.markHiddenAwayReady({ visualX: 30, y: 200, dockSide: "left", facing: "left" }), true);
-  const revealed = sleepPatrol.onUserReturned({ area, size: 220, behavior: "edge-sleep" });
+  const revealed = sleepPatrol.onUserReturned({ area, size: 220, behavior: "edge-sleep", random: () => 0.8 });
   assert.equal(revealed.phase, "edge-sleep-reveal");
   assert.equal(revealed.edgeSide, "left");
   assert.equal(revealed.visualX, 0);
@@ -1936,9 +1937,41 @@ test("v1.7.7: full-window 2D multi-zone roaming glides diagonally to top/mid per
   assert(midSnap.visualX < area.width * 0.35, `Mid flank from right anchor should stay on left flank: visualX=${midSnap.visualX}`);
   assert(midPlaced.visualY > area.y + 120 && midPlaced.visualY < area.y + area.height - dim.spriteHeight - 120);
 
-  // Multi-height edge-peek: low roll picks upper side edge (ratio ~0.16) rather than always staying at bottom corner.
-  const highEdge = new AwayPatrolController({ now: () => fakeNow });
+  // Multi-height edge-peek: low roll picks upper side edge (ratio ~0.16), peeks on return, then glides smoothly back to bottom homeAnchor.
+  const highEdge = new AwayPatrolController({ now: () => fakeNow, returnStepPx: 55 });
   const tuckedHigh = highEdge.startVisiblePatrol({ area, size, homeAnchor, behavior: "edge-peek", random: () => 0.1 });
   assert.equal(tuckedHigh.phase, "edge-tuck");
   assert(tuckedHigh.y < homeY - 200, `High edge peek should tuck well above bottom corner: y=${tuckedHigh.y}, homeY=${homeY}`);
+  const highPeek = highEdge.onUserReturned({ area, size });
+  assert.equal(highPeek.phase, "edge-peek");
+  fakeNow += 3400;
+  const edgeReturnStart = highEdge.tick();
+  assert.equal(edgeReturnStart.phase, "returning", "High/mid edge-peek should smoothly glide back down to homeAnchor instead of snapping");
+  let edgeReturnTick;
+  for (let i = 0; i < 60; i++) {
+    fakeNow += 100;
+    edgeReturnTick = highEdge.tick();
+    if (edgeReturnTick.arrivedHome) break;
+  }
+  assert.equal(edgeReturnTick.arrivedHome, true);
+  assert.equal(highEdge.isActive(), false);
+
+  // Mid-height edge-sleep also glides smoothly back to bottom homeAnchor after waking.
+  const midSleep = new AwayPatrolController({ now: () => fakeNow, returnStepPx: 55 });
+  assert.equal(midSleep.markHiddenAwayReady(homeAnchor, () => 0.5), true);
+  const midSleepRev = midSleep.onUserReturned({ area, size, behavior: "edge-sleep", random: () => 0.5 });
+  assert.equal(midSleepRev.phase, "edge-sleep-reveal");
+  assert(midSleepRev.y < homeY - 120, `Mid edge sleep should sit above bottom corner: y=${midSleepRev.y}, homeY=${homeY}`);
+  fakeNow += 3200;
+  assert.equal(midSleep.tick().phase, "edge-wake");
+  fakeNow += 2300;
+  assert.equal(midSleep.tick().phase, "returning");
+  let midSleepDone;
+  for (let i = 0; i < 60; i++) {
+    fakeNow += 100;
+    midSleepDone = midSleep.tick();
+    if (midSleepDone.arrivedHome) break;
+  }
+  assert.equal(midSleepDone.arrivedHome, true);
+  assert.equal(midSleep.isActive(), false);
 });

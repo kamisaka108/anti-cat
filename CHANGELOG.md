@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.7.8 · 修复切回宿主窗口后巡逻/贴边滞留中段边缘并优化中高位贴边顺滑回位 / 2026-11-26
+
+- **修复巡逻与贴边结束后因宿主布局缓存跳过归位的问题（[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：
+  - 在原生宿主跟随（`nativeFollowing`）开启时，巡逻位移、结束归位、重置位置与快捷聊天固定/释放均显式清空 `hostLayout` 并将 `patrol.isActive()` 纳入 `nextLayout` 键，彻底解决中高位贴边偷看/打盹或高空漫游归位时 `win.setBounds()` 被跳过、导致小猫滞留在窗口中段边缘的问题；
+  - 宿主模式下捕获回家锚点改为直接以当前配置停靠位（`hostPlacement`）为准，并在巡逻期间随宿主窗口尺寸/位置变化实时同步回家锚点，同时补充切回唤醒兜底。
+- **中高位贴边偷看/睡醒顺滑飘回原位（[away-patrol.cjs](Antigravity-Cat-Widget/src/domain/away-patrol.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 当贴边偷看（`edge-peek`）或打盹惊醒（`edge-wake`）发生在窗口中段或上方高度时，结束阶段不再瞬移，而是预加载漂浮踏步并无缝切入 `returning` 沿边顺滑飘回用户设定的角落；底角原位贴边保持就地即时探回。
+- **测试与验收**：单元测试 `npm test`（87 项，新增中高位贴边偷看与打盹顺滑返航断言）与 Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查，受控夹具模式）全绿。
+
 ## 1.7.7 · 消除顶部拖动空气墙与气泡自动下翻、第二批星晶 UI 微交互与全窗口二维多区域漫游 / 2026-11-26
 
 - **消除顶部 `360px` 拖动空气墙 + 高位气泡自动下翻（[host-visibility.cjs](Antigravity-Cat-Widget/src/domain/host-visibility.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[widget.css](Antigravity-Cat-Widget/src/renderer/widget.css)）**：

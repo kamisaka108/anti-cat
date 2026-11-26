@@ -465,6 +465,34 @@ class AwayPatrolController {
     return null;
   }
 
+  finishEdgeReturn() {
+    this.edgeSide = "";
+    this.edgeHeightRatio = null;
+    const targetX = this.homeAnchor ? Math.round(this.homeAnchor.visualX) : this.currentVisualX;
+    const targetY = this.homeAnchor ? Math.round(this.homeAnchor.y) : this.currentY;
+    const dx = targetX - this.currentVisualX;
+    const dy = targetY - this.currentY;
+    if (Math.abs(dy) <= 40 && Math.abs(dx) <= 40) {
+      const anchor = this.homeAnchor;
+      this.reset();
+      return { arrivedHome: true, stopTimer: true, phaseChanged: true, anchor, phase: "home" };
+    }
+    this.phase = "returning";
+    this.targetVisualX = targetX;
+    this.targetY = targetY;
+    if (Math.abs(dx) > 1) this.currentFacing = this.facingForDelta(dx);
+    else if (this.homeAnchor?.facing) this.currentFacing = this.homeAnchor.facing;
+    this.moveUntil = this.now() + this.moveWarmupMs;
+    return {
+      visualX: Math.round(this.currentVisualX),
+      y: Math.round(this.currentY),
+      facing: this.currentFacing,
+      phase: "returning",
+      phaseChanged: true,
+      action: this.getSnapshotPatrol(),
+    };
+  }
+
   tick({ returnMode = "auto" } = {}) {
     if (this.phase === "wandering") {
       if (this.now() < this.moveUntil) {
@@ -563,9 +591,7 @@ class AwayPatrolController {
       if (this.now() < this.edgeUntil) {
         return { waiting: true, phase: "edge-peek" };
       }
-      const anchor = this.homeAnchor;
-      this.reset();
-      return { arrivedHome: true, stopTimer: true, phaseChanged: true, anchor, phase: "home" };
+      return this.finishEdgeReturn();
     }
 
     if (this.phase === "edge-sleep-reveal") {
@@ -586,9 +612,7 @@ class AwayPatrolController {
       if (this.now() < this.edgeUntil) {
         return { waiting: true, phase: "edge-wake" };
       }
-      const anchor = this.homeAnchor;
-      this.reset();
-      return { arrivedHome: true, stopTimer: true, phaseChanged: true, anchor, phase: "home" };
+      return this.finishEdgeReturn();
     }
 
     return { stopTimer: true, phase: this.phase };
@@ -624,6 +648,7 @@ class AwayPatrolController {
         edgeSide: this.edgeSide || "right",
         roamZone: this.roamZone,
         actionId: this.edgeActionId || EDGE_PEEK_ACTION_IDS[0],
+        walkActionId: this.walkActionId || WALK_ACTION_ID,
         loop: true,
       };
     }
@@ -644,6 +669,7 @@ class AwayPatrolController {
         edgeSide: this.edgeSide || "right",
         roamZone: this.roamZone,
         actionId: EDGE_WAKE_ACTION_ID,
+        walkActionId: this.walkActionId || WALK_ACTION_ID,
         loop: false,
       };
     }
