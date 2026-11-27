@@ -22,3 +22,7 @@
 
 - `Antigravity-Cat-Widget/assets/audio/codex-maid-widget/`：含四套八段按下/松开 UI 互动音效（`bubble-pop`、`soft-spring`、`original`、`wood-tap`）。Kenney 衍生音效为 CC0，上游合成音效为 MIT；完整版权声明见其 `upstream/` 目录。
 - 96 条 `.m4a` 动作语音/音效随 `pets/gemini` 角色包归属上述 **CC BY-NC-SA 4.0** 边界。
+
+## 界面简体中文化词典资产（MIT）
+
+- `Antigravity-Dream-Skin/assets/i18n/zh-CN.json`：简体中文界面词典数据文件（`6,358` 条精确映射、`338` 条正则规则、`122` 条核心词、`26` 条自愈映射），源自 `Antigravity-Chinese-Localization`（Release `v2.34.0`，MIT）与 `antigravity-context-viewer`（MIT）。完整版权与 MIT 许可原文见 [NOTICE.md](NOTICE.md)。

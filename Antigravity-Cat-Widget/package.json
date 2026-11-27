@@ -1,6 +1,6 @@
 {
   "name": "antigravity-cat-widget",
-  "version": "1.7.5",
+  "version": "1.10.0",
   "description": "Desktop pet companion and quota monitoring widget for Google Antigravity",
   "main": "src/main/index.cjs",
   "scripts": {
@@ -14,10 +14,10 @@
     "quota",
     "gemini"
   ],
-  "author": "Monokumakuki",
+  "author": "kamisaka108 (based on Monokumakuki/Antigravity-Star-Suite)",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Monokumakuki/Antigravity-Star-Suite.git"
+    "url": "https://github.com/kamisaka108/anti-cat.git"
   }
 }
