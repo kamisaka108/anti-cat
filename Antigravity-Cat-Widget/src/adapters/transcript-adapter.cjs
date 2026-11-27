@@ -236,6 +236,7 @@ class TranscriptAdapter extends EventEmitter {
                 input_tokens: s.input_tokens ?? null,
                 cache_read_tokens: s.cache_read_tokens ?? null,
                 output_tokens: s.output_tokens ?? null,
+                hasToolCalls: toolNames.length > 0,
                 historical,
               };
               this.ephemeralContext.lastStatus = s.status;

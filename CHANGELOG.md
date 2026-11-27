@@ -1,5 +1,18 @@
 # 更新记录
 
+## 1.9.0 · NectarLink 本地加密手机提醒联动、多步任务防刷屏与 M1 跨端记忆同步桥 / 2026-11-27
+
+- **MIT 净室进程外 NectarLink 手机提醒联动（[nectarlink-client.cjs](Antigravity-Cat-Widget/src/adapters/nectarlink-client.cjs)、[phone-bridge.cjs](Antigravity-Cat-Widget/src/domain/phone-bridge.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：
+  - 零第三方依赖纯 `node:http` 进程外直连本机 `127.0.0.1` NectarLink HTTP v2 网关（动态只读 `server.json` 与独立最小权限 `star-cat` 令牌文件，绝不向桌宠配置写入令牌；未安装或离线时完全静默零报错）；严格适配 `v0.1.6-nightly.12` 的 `phone.notify` 单行 `title` 契约与 `events.wait` `wait_s` 参数；
+  - 支持 **0 Token** 将番茄钟/本地闹钟到点（默认始终同步推手机）、Antigravity 后台长任务完成/报错/等待确认、模型额度刷新回满（`quota-refreshed`）与可选低额告急（`quota-low`）以当前自定义 `petName` 口吻推送到手机通知栏，文案针对 HyperOS 单行横幅精炼至 16 汉字宽度以内且核心结论前置，内置敏感路径/密钥脱敏、同类冷却与安静时段门控；
+  - 设置页新增「手机提醒联动（NectarLink · 本地加密）」卡片，提供独立开关、「检测连通性」与「发一条测试提醒」按钮，并在热键列表补充 `Ctrl+Alt+Space` 与 NectarLink 命令面板冲突提示。
+- **多步 Agent 任务完成精准判定与防刷屏（[transcript-adapter.cjs](Antigravity-Cat-Widget/src/adapters/transcript-adapter.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)）**：
+  - `TranscriptAdapter` 为模型步骤透传 `hasToolCalls` 标记；手机长任务完成推送仅在真正结束回复（无 `tool_calls`）且 5 秒内无新步骤续跑时触发一次（按整轮会话累计耗时与输出量综合判断），彻底杜绝多步工具执行中途反复推送。
+- **M1 跨端零冲突记忆同步桥与记忆锚定归巢演出（[mobile-sync.cjs](Antigravity-Cat-Widget/src/domain/mobile-sync.cjs)、[ai-sentinel.cjs](Antigravity-Cat-Widget/src/domain/ai-sentinel.cjs)、[ai-companion.cjs](Antigravity-Cat-Widget/src/domain/ai-companion.cjs)、[personality.js](Antigravity-Cat-Widget/src/renderer/personality.js)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)）**：
+  - 默认关闭（零后台开销）；启用时强制校验隔离同步目录（硬性拦截桌宠配置目录、其父目录及含 `settings.json` 的目录，绝不同步 `aiApiKey`），防抖导出脱敏快照 `pc-export.json`（含 `petName`、`1200` 字人设、长期画像与近期对话，排除密钥与 IDE 近期代码任务），并以独立本地游标幂等归并 `phone-journal-YYYYMMDD.jsonl`；
+  - 仅在真实合并到新的外出对话/事实/记事时才触发 `phone-homecoming` 归巢演出（`星星精灵现世` 动画 + 记忆锚定 AI/本地双轨问候 + 抑制同窗口 `away-nudge` + 番茄钟/输入态自动挂起防打断 + 单次好感增量封顶 `+10`），无新记忆重连严格静默不弹窗。
+- **测试与验收**：新增 [nectarlink-light.test.cjs](Antigravity-Cat-Widget/test/nectarlink-light.test.cjs) 与 [mobile-sync.test.cjs](Antigravity-Cat-Widget/test/mobile-sync.test.cjs)，全量单元测试扩充至 **101 项**全绿，Electron 45.1.0 运行时校验 `npm run verify:runtime`（46 项检查）全绿。
+
 ## 1.8.0 · 桌面工作台世界观底座、1200 字人设支持、8 档实时情绪徽章与多档额度/刷新播报 / 2026-11-26
 
 - **桌面工作台世界观底座与 1200 字人设扩容（[ai-provider.cjs](Antigravity-Cat-Widget/src/adapters/ai-provider.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)）**：

@@ -13,6 +13,11 @@ contextBridge.exposeInMainWorld("widgetApi", {
   aiTest: () => ipcRenderer.invoke("widget:ai-test"),
   aiLogGet: (limit) => ipcRenderer.invoke("widget:ai-log-get", limit),
   aiBudgetReset: () => ipcRenderer.invoke("widget:ai-budget-reset"),
+  nectarlinkStatus: () => ipcRenderer.invoke("widget:nectarlink-status"),
+  nectarlinkTest: () => ipcRenderer.invoke("widget:nectarlink-test"),
+  mobileSyncStatus: () => ipcRenderer.invoke("widget:mobile-sync-status"),
+  mobileSyncScan: () => ipcRenderer.invoke("widget:mobile-sync-scan"),
+  mobileSyncPickDir: () => ipcRenderer.invoke("widget:mobile-sync-pick-dir"),
   idleActivity: (payload) => ipcRenderer.invoke("widget:idle-activity", payload),
   aiMemoryClear: () => ipcRenderer.invoke("widget:ai-memory-clear"),
   aiMemoryGet: () => ipcRenderer.invoke("widget:ai-memory-get"),
@@ -64,6 +69,11 @@ contextBridge.exposeInMainWorld("widgetApi", {
     const h = (_e, data) => callback(data);
     ipcRenderer.on("widget:ai-reply", h);
     return () => ipcRenderer.removeListener("widget:ai-reply", h);
+  },
+  onHomecoming: (callback) => {
+    const h = (_e, data) => callback(data);
+    ipcRenderer.on("widget:homecoming", h);
+    return () => ipcRenderer.removeListener("widget:homecoming", h);
   },
   onForceRepaint: (callback) => {
     const h = () => callback();

@@ -4,6 +4,8 @@
   let data = await api.get();
   let active = null;
   let generation = 0;
+  let nectarlinkManualStatus = false;
+  let mobileSyncManualStatus = false;
 
   for (const p of data.presets) {
     const o = document.createElement("option");
@@ -72,6 +74,16 @@
     "workRotationOn",
     "taskNoticeOn",
     "taskNoticeBackgroundOnly",
+    "nectarlinkEnabled",
+    "nectarlinkAgentName",
+    "phonePushAlarm",
+    "phonePushAlarmAlways",
+    "phonePushTask",
+    "phonePushQuotaRefreshed",
+    "phonePushQuotaLow",
+    "phonePushAwayOnly",
+    "mobileSyncOn",
+    "mobileSyncDir",
     "aiEnabled",
     "aiProvider",
     "aiModel",
@@ -176,6 +188,22 @@
         ? `已启用 (${data.settings.aiProvider}) · 今日 ${aiStats.callsUsed}/${aiStats.dailyMax} 次`
         : "未启用 · 0 API 消耗";
     }
+    if ($("nectarlink-status") && document.activeElement !== $("nectarlink-check") && document.activeElement !== $("nectarlink-test") && !nectarlinkManualStatus) {
+      $("nectarlink-status").textContent = data.settings.nectarlinkEnabled
+        ? `已启用 · Agent：${data.settings.nectarlinkAgentName || "star-cat"}（点击右侧可测试）`
+        : "未启用 · 仅按需连接本机 127.0.0.1";
+    }
+    if ($("mobile-sync-status") && !mobileSyncManualStatus) {
+      const ms = data.mobileSync || {};
+      if (!data.settings.mobileSyncOn) {
+        $("mobile-sync-status").textContent = "跨端同步未启用；请在 NectarLink Synced Folders 绑定独立干净目录，切勿指向桌宠配置目录。";
+      } else if (!ms.validDir) {
+        $("mobile-sync-status").textContent = ms.error || "请先选择有效的独立同步目录（不能是桌宠配置目录）";
+      } else {
+        const mergedText = ms.lastMergedAt ? `已合并 ${ms.processedCount || 0} 条外出记录` : "等待手机外出日记";
+        $("mobile-sync-status").textContent = `已就绪 · ${ms.watching ? "目录监听中" : "已暂停"} · ${mergedText}`;
+      }
+    }
 
     $("scale-value").textContent = data.settings.scale + " px";
     $("volume-value").textContent = Math.round(data.settings.volume * 100) + "%";
@@ -235,6 +263,83 @@
       save({ [key]: key === "volume" ? v / 100 : v });
     });
   }
+
+  $("nectarlink-check").onclick = async () => {
+    const statusEl = $("nectarlink-status");
+    const btn = $("nectarlink-check");
+    nectarlinkManualStatus = true;
+    statusEl.textContent = "正在检测本机 NectarLink 网关…";
+    btn.disabled = true;
+    try {
+      const res = await api.nectarlinkStatus();
+      statusEl.textContent = res?.message || (res?.ok ? "已连通" : "检测未通过");
+    } catch (e) {
+      statusEl.textContent = "检测异常：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $("nectarlink-test").onclick = async () => {
+    const statusEl = $("nectarlink-status");
+    const btn = $("nectarlink-test");
+    nectarlinkManualStatus = true;
+    statusEl.textContent = "正在向手机发送测试提醒…";
+    btn.disabled = true;
+    try {
+      const res = await api.nectarlinkTest();
+      statusEl.textContent = res?.message || (res?.ok ? "测试提醒已发送" : "发送失败");
+    } catch (e) {
+      statusEl.textContent = "发送异常：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $("mobile-sync-pick").onclick = async () => {
+    const statusEl = $("mobile-sync-status");
+    const btn = $("mobile-sync-pick");
+    btn.disabled = true;
+    try {
+      const res = await api.mobileSyncPickDir();
+      if (res?.canceled) return;
+      mobileSyncManualStatus = true;
+      if (res?.ok && res.dir) {
+        if ($("mobileSyncDir")) $("mobileSyncDir").value = res.dir;
+        statusEl.textContent = `已选定隔离同步目录：${res.dir}`;
+        $("saved").textContent = "已更新跨端同步目录";
+      } else {
+        statusEl.textContent = res?.error || "目录校验未通过";
+      }
+    } catch (e) {
+      mobileSyncManualStatus = true;
+      statusEl.textContent = "选择目录异常：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  $("mobile-sync-now").onclick = async () => {
+    const statusEl = $("mobile-sync-status");
+    const btn = $("mobile-sync-now");
+    mobileSyncManualStatus = true;
+    statusEl.textContent = "正在导出脱敏快照并扫描手机外出日记…";
+    btn.disabled = true;
+    try {
+      const res = await api.mobileSyncScan();
+      if (!res?.ok) {
+        statusEl.textContent = res?.error || "同步未成功";
+      } else if (res.mergedEvents > 0) {
+        statusEl.textContent = `同步完成：已导出快照，新合并 ${res.mergedEvents} 条外出记录${res.hasNewMemory ? "（已触发归来问候）" : ""}`;
+      } else {
+        statusEl.textContent = "同步完成：已导出脱敏快照，暂无新的手机外出日记";
+      }
+    } catch (e) {
+      statusEl.textContent = "同步异常：" + (e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   $("ai-test").onclick = async () => {
     $("ai-status-text").textContent = "正在检测模型连通性…";
@@ -516,6 +621,7 @@
     "work-break-care": "久坐提醒",
     "app-switch-tease": "切窗感应",
     "idle-activity": "轻实况播报",
+    "phone-homecoming": "手机归来",
   };
 
   function formatLogTime(ts) {

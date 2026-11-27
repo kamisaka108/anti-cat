@@ -86,6 +86,7 @@
   let aiToastHideAnim = null;
   let aiToastLastState = null;
   let pendingAiToastReveal = false;
+  let pendingHomecoming = null;
   let toastRevealTimer = null;
   let toastCueTimer = null;
   let activeToastScript = null;
@@ -1720,6 +1721,7 @@
       if (toast.dataset.open !== "true") {
         toast.hidden = true;
         syncEdgeVisual();
+        if (pendingHomecoming) flushPendingHomecoming();
       }
     }, snapshot?.settings?.reducedMotion ? 0 : 180);
     api.quickChatClosed?.();
@@ -2704,6 +2706,9 @@
       }
       armAiToast(aiToastLastState?.durationMs || 14000);
     }
+    if (!isHostSuspended(data) && pendingHomecoming) {
+      flushPendingHomecoming();
+    }
   });
 
   api.onStep((step) => {
@@ -2738,6 +2743,7 @@
       "quota-low": `✦ ${p} · 猫粮告急`,
       "quota-milestone": `✦ ${p} · 猫粮播报`,
       "quota-refreshed": `✦ ${p} · 大餐到账`,
+      "phone-homecoming": `✦ ${p} · 刚从手机回来`,
     };
     const defaultTitle = triggerTitles[reply.trigger] || `✦ ${p} · 主动搭话`;
     showAiToast({
@@ -2750,6 +2756,53 @@
       options: buildCareOptions(reply.trigger),
       runScript: true,
     });
+  });
+
+  function isHomecomingUiBusy() {
+    if (isHostSuspended()) return true;
+    if (alarmDialOpen) return true;
+    if (!$("ai-toast-composer").hidden) return true;
+    if (document.activeElement === $("ai-toast-input")) return true;
+    return false;
+  }
+
+  function playHomecomingPayload(payload) {
+    const reply = payload?.reply;
+    if (!reply?.text) return;
+    markUserInteraction();
+    const actionId = payload.actionId || "星星精灵现世";
+    triggerOneShot(actionId, { priority: "ai", withAudio: false });
+    const p = petName();
+    showAiToast({
+      title: `✦ ${p} · 刚从手机回来`,
+      text: reply.text,
+      mood: reply.mood || "proud",
+      cues: reply.cues || [],
+      meta: "✦ 刚从手机回来",
+      durationMs: 14000,
+      runScript: true,
+    });
+  }
+
+  function flushPendingHomecoming() {
+    if (!pendingHomecoming || isHomecomingUiBusy()) return false;
+    const payload = pendingHomecoming;
+    pendingHomecoming = null;
+    playHomecomingPayload(payload);
+    return true;
+  }
+
+  api.onHomecoming?.((payload) => {
+    if (!payload || typeof payload !== "object") return;
+    if (Number.isFinite(payload.affectionDelta) && payload.affectionDelta !== 0 && interactionMood) {
+      interactionMood.applyExternalDelta(payload.affectionDelta);
+    }
+    if (!payload.reply?.text) return;
+    if (isHomecomingUiBusy()) {
+      pendingHomecoming = payload;
+      return;
+    }
+    playHomecomingPayload(payload);
   });
 
   api.onOpenQuickChat?.(() => {

@@ -1,6 +1,21 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'"><title>喵言喵语 · 设置</title><link rel="stylesheet" href="settings.css"></head><body><header><p>GEMINI STAR / COMPANION</p><h1>让陪伴恰到好处。</h1><span id="source">正在读取状态……</span></header><main>
 <section><h2>外观与位置</h2><label>小猫昵称（显示在气泡与提醒标题）<input id="petName" type="text" maxlength="10" placeholder="小猫 / 喵喵 / 阿喵"></label><label>角色大小 <input id="scale" type="range" min="140" max="360" step="10"><output id="scale-value"></output></label><label><span>仅在 Antigravity 窗口内显示</span><input id="hostWindowOnly" type="checkbox"></label><p class="hint">原生绑定宿主窗口，随宿主层级与最小化状态变化；关闭后恢复桌面位置。</p><label><span>始终置顶</span><input id="alwaysOnTop" type="checkbox"></label><label><span>贴近边缘时吸附</span><input id="snap" type="checkbox"></label><label><span>减少动态</span><input id="reducedMotion" type="checkbox"></label><label><span>鼠标穿透</span><input id="clickThrough" type="checkbox"></label><p class="hint">Ctrl+Alt+G 唤回；Ctrl+Alt+Shift+G 关闭穿透。</p></section>
 <section><h2>动作轮播与后台提醒</h2><label><span>待机轻动作自动轮播</span><input id="idleRotationOn" type="checkbox"></label><label>待机轮播频率<select id="idleFrequency"><option value="quiet">安静（约 65 秒）</option><option value="normal">标准（30–45 秒）</option><option value="lively">活泼（约 21 秒）</option></select></label><label>小活动动态气泡播报<select id="idleBroadcastMode"><option value="local">仅本地台词（默认 · 0 消耗）</option><option value="ai">轻 AI 动态实况（省 Token · 自动降级）</option><option value="off">关闭主动弹出</option></select></label><label><span>工作态按工具状态轮播 (10–20 秒)</span><input id="workRotationOn" type="checkbox"></label><label><span>后台任务完成 / 出错系统通知</span><input id="taskNoticeOn" type="checkbox"></label><label><span>仅在 Antigravity 不在前台时通知</span><input id="taskNoticeBackgroundOnly" type="checkbox"></label></section>
+<section><h2>手机提醒联动（NectarLink · 本地加密）</h2>
+<label><span>启用手机提醒推送（0 Token · 进程外本地直连）</span><input id="nectarlinkEnabled" type="checkbox"></label>
+<label>NectarLink 专用 Agent 名称<input id="nectarlinkAgentName" type="text" maxlength="48" placeholder="star-cat"></label>
+<label><span>番茄钟 / 本地闹钟到点推手机</span><input id="phonePushAlarm" type="checkbox"></label>
+<label><span>闹钟无论是否在电脑前都同步推手机</span><input id="phonePushAlarmAlways" type="checkbox"></label>
+<label><span>后台长任务完成 / 报错 / 等待确认推手机</span><input id="phonePushTask" type="checkbox"></label>
+<label><span>模型额度刷新回满时推手机</span><input id="phonePushQuotaRefreshed" type="checkbox"></label>
+<label><span>模型额度跌破 20% 时推手机</span><input id="phonePushQuotaLow" type="checkbox"></label>
+<label><span>任务与额度仅在离开 Antigravity / 后台时推送</span><input id="phonePushAwayOnly" type="checkbox"></label>
+<div class="actions"><button id="nectarlink-check" type="button">检测连通性</button><button id="nectarlink-test" type="button">发一条测试提醒</button><span id="nectarlink-status">未启用 · 仅按需连接本机 127.0.0.1</span></div>
+<label><span>启用跨端记忆同步桥（M1 · 仅同步隔离目录，绝不同步 API Key）</span><input id="mobileSyncOn" type="checkbox"></label>
+<div class="mem-add-row"><input id="mobileSyncDir" type="text" maxlength="260" placeholder="独立同步目录，如 D:\StarCatSync"><button id="mobile-sync-pick" type="button">选择目录</button><button id="mobile-sync-now" type="button">立即同步</button></div>
+<p class="hint" id="mobile-sync-status">跨端同步未启用；请在 NectarLink Synced Folders 绑定独立干净目录，切勿指向桌宠配置目录。</p>
+<p class="hint">请在 NectarLink 设置 › AI 代理 新建独立 <code>star-cat</code>，仅开启「设备（读取）」与「通知（用于 phone.notify）」最小权限；桌宠绝不保存 NectarLink 令牌或同步 API Key。</p>
+</section>
 <section><h2>小猫聊天与陪伴</h2>
 <label><span>启用小猫聊天气泡（开启后气泡新增第 5 页互动）</span><input id="aiEnabled" type="checkbox"></label>
 <label>模型后端<select id="aiProvider"><option value="gemini-ai-studio">Google AI Studio (Gemini API)</option><option value="ollama">本地 Ollama（零费用离线）</option><option value="openai-compatible">OpenAI 兼容接口</option></select></label>
@@ -11,7 +26,7 @@
 <label><span>允许哨兵关键事件主动搭话（受冷却保护）</span><input id="aiProactiveOn" type="checkbox"></label>
 <label><span>允许无图感知当前活跃窗口标题</span><input id="aiScreenMetaOn" type="checkbox"></label>
 <label><span>允许轻量本地陪伴记忆（记住常用称呼、近况与作息）</span><input id="aiMemoryOn" type="checkbox"></label>
-<label>全局快速聊天 / 设闹钟热键<select id="aiQuickChatHotkey"><option value="CommandOrControl+Alt+C">Ctrl + Alt + C（默认）</option><option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space</option><option value="Alt+Shift+C">Alt + Shift + C</option><option value="CommandOrControl+Shift+A">Ctrl + Shift + A</option><option value="">关闭热键</option></select></label>
+<label>全局快速聊天 / 设闹钟热键<select id="aiQuickChatHotkey"><option value="CommandOrControl+Alt+C">Ctrl + Alt + C（默认）</option><option value="CommandOrControl+Alt+Space">Ctrl + Alt + Space（可能与 NectarLink 冲突）</option><option value="Alt+Shift+C">Alt + Shift + C</option><option value="CommandOrControl+Shift+A">Ctrl + Shift + A</option><option value="">关闭热键</option></select></label>
 <div class="persona-presets" id="persona-presets" role="group" aria-label="一键人设预设"></div>
 <label class="field-stack"><span>小猫性格人设（留空则使用默认傲娇元气猫娘设定，最多 1200 字）</span><textarea id="aiPersonaPrompt" rows="5" maxlength="1200" placeholder="例：你是寄宿在主人桌面与 Antigravity 工作台旁的星夜小猫娘，把模型额度当作猫粮与星辰能量，嘴硬心软爱撒娇…"></textarea></label>
 <label>主动搭话冷却 (分钟)<input id="aiCooldownMinutes" type="number" min="1" max="120" step="1"></label>

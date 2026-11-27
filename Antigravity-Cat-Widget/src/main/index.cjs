@@ -1,4 +1,4 @@
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, nativeImage, globalShortcut, powerMonitor, Notification } = require("electron");
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, nativeImage, globalShortcut, powerMonitor, Notification, dialog } = require("electron");
 const path = require("node:path");
 const os = require("node:os");
 const { SettingsManager } = require("../domain/settings.cjs");
@@ -17,6 +17,9 @@ const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
 const { AIMemoryStore, CareMonitor } = require("../domain/ai-memory.cjs");
 const { AlarmManager, parseLocalAlarmIntent } = require("../domain/alarm-manager.cjs");
 const { AwayPatrolController, STEP_INTERVAL_MS } = require("../domain/away-patrol.cjs");
+const { NectarLinkClient } = require("../adapters/nectarlink-client.cjs");
+const { PhoneBridge } = require("../domain/phone-bridge.cjs");
+const { MobileSyncBridge, buildLocalHomecomingReply, validateMobileSyncDir } = require("../domain/mobile-sync.cjs");
 
 const dataDir = process.argv.find((a) => a.startsWith("--data-dir="))?.slice(11) || path.join(os.homedir(), ".antigravity-cat-widget");
 app.setPath("userData", path.join(dataDir, "runtime"));
@@ -66,7 +69,17 @@ if (!app.requestSingleInstanceLock()) {
   const quotaAdapter = new HostQuotaAdapter();
   const dialogue = require("../../assets/dialogue/zh-CN.json");
   const running = new Set();
+  const runningStartedAt = new Map();
+  const sessionTaskStartedAt = new Map();
+  const pendingTaskCompletePush = new Map();
   const noticePolicy = new TaskNoticePolicy(Date.now());
+  const nectarlinkClient = new NectarLinkClient();
+  const phoneBridge = new PhoneBridge({ client: nectarlinkClient });
+  const mobileSync = new MobileSyncBridge({ dataDir });
+  let lastKnownMoodAffection = 50;
+  let pendingHomecoming = null;
+  let mobileConnectRescanTimer = null;
+  let mobileSyncInFlight = false;
 
   const settings = new SettingsManager(path.join(dataDir, "settings.json"));
   const ledger = new UsageLedger({ storagePath: path.join(dataDir, "usage-v2.json") });
@@ -122,6 +135,7 @@ if (!app.requestSingleInstanceLock()) {
       persistentState: sm.persistentState,
       recentWork: adapter.lastActivity,
       aiState: companion.getState(s),
+      mobileSync: mobileSync.getStatus(s.mobileSyncDir),
       alarms: alarmManager.listActive(),
       hotkeys: { quickChat: { ...quickChatHotkeyStatus } },
       patrol: patrol.getSnapshotPatrol(),
@@ -495,6 +509,155 @@ if (!app.requestSingleInstanceLock()) {
     }
   }
 
+  function pushPhoneNotice(kind, id, payload = {}) {
+    phoneBridge
+      .maybePush({
+        kind,
+        id,
+        payload,
+        settings: settings.getAll(),
+        foregroundState: foreground.state,
+        winVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
+      })
+      .catch(() => {});
+  }
+
+  function scheduleMobileExport(immediate = false) {
+    const s = settings.getAll();
+    if (!s.mobileSyncOn || !s.mobileSyncDir) return { ok: false, skipped: true };
+    const params = {
+      syncDir: s.mobileSyncDir,
+      settings: s,
+      memoryStore,
+      moodAffection: lastKnownMoodAffection,
+    };
+    return immediate ? mobileSync.exportPcSnapshot(params) : mobileSync.scheduleExport(params);
+  }
+
+  function deliverPendingHomecoming() {
+    if (!pendingHomecoming || !win || win.isDestroyed()) return false;
+    if (settings.get("hostWindowOnly") && !win.isVisible()) return false;
+    const payload = pendingHomecoming;
+    pendingHomecoming = null;
+    if (patrol.isActive() || patrol.hiddenSnapPending) {
+      restoreFromPatrol();
+    }
+    send("widget:homecoming", payload);
+    if (win.isVisible()) win.webContents.invalidate();
+    return true;
+  }
+
+  async function runMobileSyncScan({ source = "watch" } = {}) {
+    if (mobileSyncInFlight || quitting) return { ok: false, skipped: true };
+    const s = settings.getAll();
+    if (!s.mobileSyncOn || !s.mobileSyncDir) return { ok: false, skipped: true };
+    mobileSyncInFlight = true;
+    try {
+      const res = mobileSync.scanAndMerge({
+        syncDir: s.mobileSyncDir,
+        memoryStore,
+        companion,
+      });
+      if (!res?.ok) return res;
+
+      if (res.mergedEvents > 0) {
+        if (Number.isFinite(res.totalAffectionDelta) && res.totalAffectionDelta !== 0) {
+          lastKnownMoodAffection = Math.max(0, Math.min(100, lastKnownMoodAffection + res.totalAffectionDelta));
+        }
+        scheduleMobileExport(false);
+
+        if (res.hasNewMemory) {
+          // Suppress duplicate ordinary away-nudge in the same return window.
+          awayTracker.reset();
+          if (awayReturnTimer) {
+            clearTimeout(awayReturnTimer);
+            awayReturnTimer = null;
+          }
+          let reply = null;
+          if (s.aiEnabled && s.aiProactiveOn) {
+            const aiRes = await companion.runQuery({
+              settings: s,
+              trigger: "phone-homecoming",
+              contextSummary: {},
+              lowestQuota: getLowestQuota(),
+              quotaWindows: quotaAdapter.snapshot,
+              mobileOuting: res,
+            });
+            if (aiRes?.ok && aiRes.reply) {
+              reply = aiRes.reply;
+            }
+          }
+          if (!reply) {
+            reply = buildLocalHomecomingReply(res, s.petName || "小猫");
+          }
+          if (reply) {
+            pendingHomecoming = {
+              reply,
+              affectionDelta: res.totalAffectionDelta || 0,
+              actionId: "星星精灵现世",
+              source,
+            };
+            deliverPendingHomecoming();
+          }
+        } else if (res.totalAffectionDelta) {
+          // Pure mood-only sync: silently apply affection without showing any homecoming popup.
+          send("widget:homecoming", {
+            reply: null,
+            affectionDelta: res.totalAffectionDelta,
+            source,
+          });
+        }
+        publish();
+      }
+      return res;
+    } finally {
+      mobileSyncInFlight = false;
+    }
+  }
+
+  function syncMobileBridgeLifecycle() {
+    clearTimeout(mobileConnectRescanTimer);
+    mobileConnectRescanTimer = null;
+    const s = settings.getAll();
+    if (!s.mobileSyncOn || !s.mobileSyncDir) {
+      mobileSync.dispose();
+      nectarlinkClient.stopEventsLoop();
+      return;
+    }
+    const check = validateMobileSyncDir(s.mobileSyncDir, dataDir);
+    if (!check.ok) {
+      mobileSync.dispose();
+      nectarlinkClient.stopEventsLoop();
+      return;
+    }
+
+    mobileSync.startWatching(check.dir, () => {
+      runMobileSyncScan({ source: "watch" }).catch(() => {});
+    });
+    scheduleMobileExport(true);
+    runMobileSyncScan({ source: "init" }).catch(() => {});
+
+    if (s.nectarlinkEnabled) {
+      nectarlinkClient.startEventsLoop({
+        kinds: ["device.connected"],
+        agentName: s.nectarlinkAgentName,
+        waitS: 45,
+        onEvent: (ev) => {
+          if (quitting || ev?.kind !== "device.connected") return;
+          // Wait 2.5s for Synced Folders to finish flushing .part files before scanning.
+          clearTimeout(mobileConnectRescanTimer);
+          mobileConnectRescanTimer = setTimeout(() => {
+            mobileConnectRescanTimer = null;
+            runMobileSyncScan({ source: "nectarlink-connected" }).catch(() => {});
+          }, 2500);
+          mobileConnectRescanTimer.unref?.();
+        },
+      });
+    } else {
+      nectarlinkClient.stopEventsLoop();
+    }
+  }
+
   function syncQuotaState() {
     const low = getLowestQuota();
     if (["idle", "warning"].includes(sm.persistentState)) {
@@ -506,6 +669,13 @@ if (!app.requestSingleInstanceLock()) {
       });
       if (milestone) {
         maybeTriggerProactiveAI(milestone.trigger, null, null, milestone).catch(() => {});
+        if (milestone.trigger === "quota-refreshed" || milestone.trigger === "quota-low") {
+          pushPhoneNotice(
+            milestone.trigger,
+            `quota:${milestone.windowKey}:${milestone.trigger}:${Math.round(milestone.current)}`,
+            milestone
+          );
+        }
       }
     }
   }
@@ -538,6 +708,7 @@ if (!app.requestSingleInstanceLock()) {
       hostLayout = null;
       displayScale = settings.get("scale");
       if (!win.isVisible()) win.showInactive();
+      deliverPendingHomecoming();
       return;
     }
     if (drag || quickChatPinned) return;
@@ -639,6 +810,7 @@ if (!app.requestSingleInstanceLock()) {
         }, 50);
       }
     }
+    deliverPendingHomecoming();
     return !nativeTranslation;
   }
 
@@ -697,10 +869,23 @@ if (!app.requestSingleInstanceLock()) {
       "aiDailyMaxCalls",
       "aiQuietStartHour",
       "aiQuietEndHour",
+      "nectarlinkEnabled",
+      "nectarlinkAgentName",
+      "phonePushAlarm",
+      "phonePushAlarmAlways",
+      "phonePushTask",
+      "phonePushQuotaRefreshed",
+      "phonePushQuotaLow",
+      "phonePushAwayOnly",
+      "mobileSyncOn",
+      "mobileSyncDir",
     ];
     const oldScale = settings.get("scale");
     const oldHostOnly = settings.get("hostWindowOnly");
     const oldHotkey = settings.get("aiQuickChatHotkey");
+    const oldNectarlinkSig = `${settings.get("nectarlinkEnabled")}|${settings.get("nectarlinkAgentName")}`;
+    const oldMobileSyncSig = `${settings.get("mobileSyncOn")}|${settings.get("mobileSyncDir")}|${settings.get("nectarlinkEnabled")}|${settings.get("nectarlinkAgentName")}`;
+    const oldExportSig = `${settings.get("petName")}|${settings.get("aiPersonaPrompt")}`;
     const oldMenuSig = [
       settings.get("hostWindowOnly"),
       settings.get("bubbleOn"),
@@ -738,6 +923,14 @@ if (!app.requestSingleInstanceLock()) {
 
     if (settings.get("aiQuickChatHotkey") !== oldHotkey) {
       registerQuickChatHotkey();
+    }
+    if (`${settings.get("nectarlinkEnabled")}|${settings.get("nectarlinkAgentName")}` !== oldNectarlinkSig) {
+      phoneBridge.clearGatewayBackoff();
+    }
+    if (`${settings.get("mobileSyncOn")}|${settings.get("mobileSyncDir")}|${settings.get("nectarlinkEnabled")}|${settings.get("nectarlinkAgentName")}` !== oldMobileSyncSig) {
+      syncMobileBridgeLifecycle();
+    } else if (`${settings.get("petName")}|${settings.get("aiPersonaPrompt")}` !== oldExportSig) {
+      scheduleMobileExport(false);
     }
     audio.setEnabled(settings.get("sound"));
     audio.setVolume(settings.get("volume"));
@@ -879,6 +1072,11 @@ if (!app.requestSingleInstanceLock()) {
       missed: Boolean(ev.missed),
     });
     publish();
+    pushPhoneNotice("alarm", `alarm:${alarm.id}:${alarm.fireAt}`, {
+      label: alarm.label,
+      timeLabel: alarm.timeLabel,
+      missed: Boolean(ev.missed),
+    });
     if (hostBehind && typeof Notification?.isSupported === "function" && Notification.isSupported()) {
       try {
         const title = ev.missed ? "✦ 喵言喵语 · 刚才错过的提醒" : "✦ 喵言喵语 · 闹钟到点啦";
@@ -1049,6 +1247,9 @@ if (!app.requestSingleInstanceLock()) {
 
     const s = settings.getAll();
     const moodSnapshot = sanitizeMoodSnapshot(payload?.moodSnapshot);
+    if (typeof moodSnapshot?.affection === "number") {
+      lastKnownMoodAffection = moodSnapshot.affection;
+    }
     const localCallMe = memoryStore.getSnapshot()?.profile?.callMe || "";
     const runLocalFallback = (modelTag) => {
       const fast = tryLocalFastReply(question, {
@@ -1095,6 +1296,7 @@ if (!app.requestSingleInstanceLock()) {
         return fastRes;
       }
     }
+    if (res?.ok) scheduleMobileExport(false);
     publish();
     return res;
   });
@@ -1144,9 +1346,53 @@ if (!app.requestSingleInstanceLock()) {
     publish();
     return { ok: true, stats, log: companion.getCallLog() };
   });
+  ipcMain.handle("widget:nectarlink-status", async (e) => {
+    if (!trusted(e)) return null;
+    phoneBridge.clearGatewayBackoff();
+    return nectarlinkClient.checkStatus({ agentName: settings.get("nectarlinkAgentName") });
+  });
+  ipcMain.handle("widget:nectarlink-test", async (e) => {
+    if (!trusted(e)) return null;
+    return phoneBridge.sendTest({ settings: settings.getAll() });
+  });
+  ipcMain.handle("widget:mobile-sync-status", (e) => {
+    if (!trusted(e)) return null;
+    return mobileSync.getStatus(settings.get("mobileSyncDir"));
+  });
+  ipcMain.handle("widget:mobile-sync-scan", async (e) => {
+    if (!trusted(e)) return null;
+    const s = settings.getAll();
+    const check = validateMobileSyncDir(s.mobileSyncDir, dataDir);
+    if (!check.ok) return { ok: false, error: check.error };
+    const exp = mobileSync.exportPcSnapshot({
+      syncDir: check.dir,
+      settings: s,
+      memoryStore,
+      moodAffection: lastKnownMoodAffection,
+    });
+    if (!exp.ok) return exp;
+    const merged = await runMobileSyncScan({ source: "manual" });
+    publish();
+    return merged && merged.ok ? merged : { ok: true, mergedEvents: 0, hasNewMemory: false };
+  });
+  ipcMain.handle("widget:mobile-sync-pick-dir", async (e) => {
+    if (!trusted(e)) return null;
+    const owner = panel && !panel.isDestroyed() ? panel : win && !win.isDestroyed() ? win : undefined;
+    const pick = await dialog.showOpenDialog(owner, {
+      title: "选择独立跨端同步目录（切勿选择桌宠配置目录）",
+      properties: ["openDirectory", "createDirectory"],
+    });
+    if (pick.canceled || !pick.filePaths?.length) return { canceled: true };
+    const chosen = pick.filePaths[0];
+    const check = validateMobileSyncDir(chosen, dataDir);
+    if (!check.ok) return { ok: false, error: check.error };
+    apply({ mobileSyncDir: check.dir });
+    return { ok: true, dir: check.dir };
+  });
   ipcMain.handle("widget:ai-memory-clear", (e) => {
     if (!trusted(e)) return null;
     companion.clearMemory();
+    scheduleMobileExport(false);
     publish();
     return companion.getState(settings.getAll());
   });
@@ -1157,18 +1403,21 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle("widget:ai-memory-update", (e, partial) => {
     if (!trusted(e)) return null;
     const snap = memoryStore.updateProfile(partial);
+    scheduleMobileExport(false);
     publish();
     return snap;
   });
   ipcMain.handle("widget:ai-memory-delete-item", (e, payload) => {
     if (!trusted(e)) return null;
     const res = memoryStore.deleteItem(payload);
+    if (res?.ok) scheduleMobileExport(false);
     publish();
     return res;
   });
   ipcMain.handle("widget:ai-memory-undo", (e, entry) => {
     if (!trusted(e)) return null;
     const res = companion.undoMemory(entry);
+    if (res?.ok) scheduleMobileExport(false);
     publish();
     return res;
   });
@@ -1442,8 +1691,19 @@ if (!app.requestSingleInstanceLock()) {
 
   adapter.on("turnDone", (step) => {
     const recorded = ledger.recordStep(step);
-    running.delete(step.sessionId + ":" + step.step_index);
+    const stepKey = step.sessionId + ":" + step.step_index;
+    const startedAt = runningStartedAt.get(stepKey) || 0;
+    running.delete(stepKey);
+    runningStartedAt.delete(stepKey);
+    const existingPushTimer = pendingTaskCompletePush.get(step.sessionId);
+    if (existingPushTimer) {
+      clearTimeout(existingPushTimer);
+      pendingTaskCompletePush.delete(step.sessionId);
+    }
     if (!step.historical) {
+      if (!sessionTaskStartedAt.has(step.sessionId)) {
+        sessionTaskStartedAt.set(step.sessionId, startedAt || Date.now());
+      }
       sm.setPersistentState(running.size ? "thinking" : "idle");
       syncQuotaState();
     }
@@ -1460,7 +1720,29 @@ if (!app.requestSingleInstanceLock()) {
           body: "本喵帮你盯完啦，回来看看结果吧~",
           historical: false,
         });
-        if (!running.size && (step.output_tokens || 0) >= 800) {
+        // Only push phone "task-complete" on a true final reply (no pending tool_calls) after a 5s settle window,
+        // preventing intermediate tool-calling steps in a multi-turn run from spamming the phone.
+        if (!running.size && !step.hasToolCalls) {
+          const sessionStart = sessionTaskStartedAt.get(step.sessionId) || startedAt || Date.now();
+          const totalElapsedMs = Math.max(0, Date.now() - sessionStart);
+          const isLongTask = (step.output_tokens || 0) >= 800 || totalElapsedMs >= 15000;
+          if (isLongTask) {
+            const ctxSummary = adapter.getContextSummary();
+            const pushId = `done:${step.sessionId}:${step.step_index}`;
+            const topic = ctxSummary?.userTopic || "";
+            const timer = setTimeout(() => {
+              pendingTaskCompletePush.delete(step.sessionId);
+              if (running.size > 0 || quitting) return;
+              sessionTaskStartedAt.delete(step.sessionId);
+              pushPhoneNotice("task-complete", pushId, { topic });
+            }, 5000);
+            timer.unref?.();
+            pendingTaskCompletePush.set(step.sessionId, timer);
+          } else {
+            sessionTaskStartedAt.delete(step.sessionId);
+          }
+        }
+        if (!running.size && !step.hasToolCalls && (step.output_tokens || 0) >= 800) {
           maybeTriggerProactiveAI("task-complete").catch(() => {});
         }
       }
@@ -1469,13 +1751,24 @@ if (!app.requestSingleInstanceLock()) {
 
   adapter.on("turnRunning", (s) => {
     if (!s.historical) {
-      running.add(s.sessionId + ":" + s.stepIndex);
+      const stepKey = s.sessionId + ":" + s.stepIndex;
+      running.add(stepKey);
+      const now = Date.now();
+      if (!runningStartedAt.has(stepKey)) runningStartedAt.set(stepKey, now);
+      if (!sessionTaskStartedAt.has(s.sessionId)) sessionTaskStartedAt.set(s.sessionId, now);
+      const pendingTimer = pendingTaskCompletePush.get(s.sessionId);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTaskCompletePush.delete(s.sessionId);
+      }
       sm.setPersistentState("thinking");
     }
   });
 
   adapter.on("turnError", (s) => {
-    running.delete(s.sessionId + ":" + s.stepIndex);
+    const stepKey = s.sessionId + ":" + s.stepIndex;
+    running.delete(stepKey);
+    runningStartedAt.delete(stepKey);
     if (!s.historical) {
       sm.setPersistentState("error");
       sendTaskNotice({
@@ -1485,6 +1778,7 @@ if (!app.requestSingleInstanceLock()) {
         body: "任务执行出现异常，快回来看看喵",
         historical: false,
       });
+      pushPhoneNotice("task-error", `err:${s.sessionId}:${s.stepIndex}`);
       maybeTriggerProactiveAI("task-error").catch(() => {});
     }
   });
@@ -1498,6 +1792,7 @@ if (!app.requestSingleInstanceLock()) {
         body: s.summary ? "报错：" + s.summary.slice(0, 60) : "有一步操作未成功，快来看看吧",
         historical: false,
       });
+      pushPhoneNotice("task-error", `toolerr:${s.sessionId}:${s.stepIndex}`);
       const now = Date.now();
       recentErrorTimestamps = recentErrorTimestamps.filter((t) => now - t < 180000);
       recentErrorTimestamps.push(now);
@@ -1516,6 +1811,7 @@ if (!app.requestSingleInstanceLock()) {
         body: "有一个需要你选择或授权的提问喵~",
         historical: false,
       });
+      pushPhoneNotice("task-waiting", `wait:${s.sessionId}:${s.stepIndex}`);
     }
   });
 
@@ -1553,6 +1849,7 @@ if (!app.requestSingleInstanceLock()) {
     audio.setPreset(settings.get("soundSet"));
     adapter.start();
     quotaAdapter.start();
+    syncMobileBridgeLifecycle();
     careTimer = setInterval(() => {
       const s = settings.getAll();
       if (!s.aiEnabled || !s.aiProactiveOn) return;
@@ -1632,6 +1929,7 @@ if (!app.requestSingleInstanceLock()) {
       foreground.stop();
       show();
       alarmManager.checkDue({ isResume: true });
+      runMobileSyncScan({ source: "resume" }).catch(() => {});
       publish();
       if (win && !win.isDestroyed()) {
         win.webContents.send("widget:force-repaint");
@@ -1652,6 +1950,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     clearInterval(careTimer);
+    clearTimeout(mobileConnectRescanTimer);
+    for (const t of pendingTaskCompletePush.values()) clearTimeout(t);
+    pendingTaskCompletePush.clear();
+    mobileSync.dispose();
+    nectarlinkClient.stopEventsLoop();
     alarmManager.stop();
     clearAwayTimers();
     clearInterval(visualTimer);

@@ -134,6 +134,24 @@
       this.affection = Math.min(100, this.affection + 4);
       return { kind: "petting", expression: "proud", actionPool: "petting", affection: this.affection, sulking: false };
     }
+
+    applyExternalDelta(delta = 0) {
+      const n = Math.round(Number(delta) || 0);
+      if (!n) return this.getSnapshot();
+      const ts = this.now();
+      this.decay(ts);
+      const clamped = Math.max(-5, Math.min(10, n));
+      this.affection = Math.max(0, Math.min(100, this.affection + clamped));
+      if (clamped > 0) {
+        this.lastPetAt = ts;
+        if (this.sulking) {
+          this.sulking = false;
+          this.annoyance = 0;
+          this.lastSoothedAt = ts;
+        }
+      }
+      return this.getSnapshot(ts);
+    }
   }
 
   if (typeof module === "object" && module.exports) {

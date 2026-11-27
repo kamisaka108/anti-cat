@@ -262,7 +262,7 @@ class AISentinel {
     busy = false,
   } = {}) {
     if (!settings.aiEnabled || !settings.aiProactiveOn) return { trigger: false, reason: "disabled" };
-    if (!["task-complete", "task-error", "quota-low", "quota-milestone", "quota-refreshed", "away-nudge", "late-night-care", "work-break-care", "app-switch-tease"].includes(eventKind)) {
+    if (!["task-complete", "task-error", "quota-low", "quota-milestone", "quota-refreshed", "away-nudge", "late-night-care", "work-break-care", "app-switch-tease", "phone-homecoming"].includes(eventKind)) {
       return { trigger: false, reason: "unknown-event" };
     }
     if (busy) return { trigger: false, reason: "busy" };
@@ -293,7 +293,7 @@ class AISentinel {
         ? Math.max(cooldownMs * 5, 45 * 60000)
         : eventKind === "quota-milestone"
           ? Math.max(cooldownMs * 2, 20 * 60000)
-          : eventKind === "quota-refreshed"
+          : eventKind === "quota-refreshed" || eventKind === "phone-homecoming"
             ? Math.max(cooldownMs, 10 * 60000)
             : eventKind === "app-switch-tease"
               ? Math.max(cooldownMs * 2, 16 * 60000)
@@ -623,6 +623,7 @@ function buildCompactContext({
   awayInfo = null,
   awayAngle = "",
   careInfo = null,
+  mobileOuting = null,
   moodSnapshot = null,
   memoryDigest = "",
   now = null,
@@ -697,6 +698,25 @@ function buildCompactContext({
     const kind = careInfo.appKind || "other";
     const where = [careInfo.app ? `${careInfo.app}(${kind})` : kind, careInfo.title].filter(Boolean).join(" - ");
     parts.push(`摸鱼感应=${careInfo.mode === "return" ? "刚切回" : "停留中"} · ${where} (约${mins}分钟)`);
+  } else if (trigger === "phone-homecoming" && mobileOuting) {
+    const anchors = [];
+    const exchanges = Array.isArray(mobileOuting.recentExchanges) ? mobileOuting.recentExchanges.slice(-2) : [];
+    for (const ex of exchanges) {
+      const seg = [ex?.user ? `主人说「${String(ex.user).slice(0, 40)}」` : "", ex?.assistant ? `你回「${String(ex.assistant).slice(0, 40)}」` : ""]
+        .filter(Boolean)
+        .join("→");
+      if (seg) anchors.push(seg);
+    }
+    if (Array.isArray(mobileOuting.outingNotes) && mobileOuting.outingNotes.length) {
+      anchors.push(`外出记事「${mobileOuting.outingNotes.slice(-2).join("、").slice(0, 48)}」`);
+    }
+    if (Array.isArray(mobileOuting.newFacts) && mobileOuting.newFacts.length) {
+      anchors.push(`新记住「${mobileOuting.newFacts.slice(-2).join("、").slice(0, 40)}」`);
+    }
+    if (anchors.length) {
+      parts.push(`本次手机外出具体记忆=${anchors.join("；")}`);
+    }
+    parts.push("请像刚从手机跳回大桌面一样，自然接续并提及上面至少1处具体外出内容，严禁说空泛的设备切换套话");
   }
   if (awayInfo?.awayMinutes) parts.push(`离开时长=${awayInfo.awayMinutes}分钟`);
   if (awayInfo?.awayScreenMeta?.app || awayInfo?.awayScreenMeta?.title) {

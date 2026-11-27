@@ -2,6 +2,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { readJson, writeJson, finite, bool } = require("../../../shared/storage.cjs");
 const { PERSONA_PRESETS } = require("../adapters/ai-provider.cjs");
+const { DEFAULT_AGENT_NAME, sanitizeAgentName } = require("../adapters/nectarlink-client.cjs");
 const BUILTIN_PERSONA_PROMPTS = new Set(PERSONA_PRESETS.map((p) => String(p.prompt || "").trim()));
 
 const DEFAULT_SETTINGS = {
@@ -57,6 +58,16 @@ const DEFAULT_SETTINGS = {
   manualPercent: null,
   manualWeeklyPercent: null,
   manualArgonPercent: null,
+  nectarlinkEnabled: false,
+  nectarlinkAgentName: DEFAULT_AGENT_NAME,
+  phonePushAlarm: true,
+  phonePushAlarmAlways: true,
+  phonePushTask: true,
+  phonePushQuotaRefreshed: true,
+  phonePushQuotaLow: false,
+  phonePushAwayOnly: true,
+  mobileSyncOn: false,
+  mobileSyncDir: "",
 };
 
 const ALLOWED_SCALES = [140, 180, 220, 260, 300];
@@ -108,6 +119,14 @@ class SettingsManager {
       "aiProactiveOn",
       "aiScreenMetaOn",
       "aiMemoryOn",
+      "nectarlinkEnabled",
+      "phonePushAlarm",
+      "phonePushAlarmAlways",
+      "phonePushTask",
+      "phonePushQuotaRefreshed",
+      "phonePushQuotaLow",
+      "phonePushAwayOnly",
+      "mobileSyncOn",
     ]) {
       s[k] = bool(s[k], DEFAULT_SETTINGS[k]);
     }
@@ -150,6 +169,8 @@ class SettingsManager {
     s.aiQuietStartHour = finite(s.aiQuietStartHour, null, 0, 23);
     s.aiQuietEndHour = finite(s.aiQuietEndHour, null, 0, 23);
     s.awayPatrolReturnMode = ALLOWED_PATROL_RETURN_MODES.includes(s.awayPatrolReturnMode) ? s.awayPatrolReturnMode : "auto";
+    s.nectarlinkAgentName = sanitizeAgentName(s.nectarlinkAgentName, DEFAULT_AGENT_NAME);
+    s.mobileSyncDir = clampStr(s.mobileSyncDir, "", 260);
     return s;
   }
 

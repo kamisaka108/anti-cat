@@ -83,6 +83,7 @@ class AICompanion {
     quotaEvent = null,
     awayInfo = null,
     careInfo = null,
+    mobileOuting = null,
     moodSnapshot = null,
   } = {}) {
     if (this.busy) {
@@ -149,6 +150,7 @@ class AICompanion {
         awayInfo,
         awayAngle,
         careInfo,
+        mobileOuting,
         moodSnapshot,
         memoryDigest: memoryEnabled
           ? this.memoryStore.formatDigest(200, {
