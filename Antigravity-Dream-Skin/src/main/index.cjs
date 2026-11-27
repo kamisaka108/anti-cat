@@ -22,6 +22,10 @@ if (!app.requestSingleInstanceLock()) {
   const loader = new DreamSkinThemeLoader({ dataDir });
   if (process.argv.includes("--enable")) settings.update({ enabled: true });
   if (process.argv.includes("--disable")) settings.update({ enabled: false });
+  if (process.argv.includes("--enable-chinese")) settings.update({ chineseEnabled: true });
+  if (process.argv.includes("--disable-chinese")) settings.update({ chineseEnabled: false });
+
+  const isKeepAliveActive = () => Boolean(settings.get("enabled") || settings.get("chineseEnabled"));
 
   const controller = new HostController(loader, () => {
     if (win && !win.isDestroyed()) win.webContents.send("dream:state", snapshot());
@@ -76,14 +80,14 @@ if (!app.requestSingleInstanceLock()) {
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.on("close", (e) => {
-      if (!quitting && settings.get("enabled")) {
+      if (!quitting && isKeepAliveActive()) {
         e.preventDefault();
         win.hide();
       }
     });
     win.on("closed", () => {
       win = null;
-      if (!settings.get("enabled")) app.quit();
+      if (!isKeepAliveActive()) app.quit();
     });
   }
 
@@ -100,6 +104,16 @@ if (!app.requestSingleInstanceLock()) {
           checked: settings.get("wallpaperEnabled"),
           click: async () => {
             settings.update({ wallpaperEnabled: !settings.get("wallpaperEnabled") });
+            updateTrayMenu();
+            await controller.update(settings.getAll());
+          },
+        },
+        {
+          label: "界面简体中文化（免改盘）",
+          type: "checkbox",
+          checked: settings.get("chineseEnabled"),
+          click: async () => {
+            settings.update({ chineseEnabled: !settings.get("chineseEnabled") });
             updateTrayMenu();
             await controller.update(settings.getAll());
           },
@@ -124,6 +138,7 @@ if (!app.requestSingleInstanceLock()) {
     const allowedKeys = [
       "outputMode",
       "enabled",
+      "chineseEnabled",
       "wallpaperEnabled",
       "fit",
       "scrim",
@@ -179,8 +194,15 @@ if (!app.requestSingleInstanceLock()) {
       app.quit();
       return;
     }
+    const cliPatch = {};
     if (args.includes("--enable") || args.includes("--disable")) {
-      settings.update({ enabled: args.includes("--enable") });
+      cliPatch.enabled = args.includes("--enable");
+    }
+    if (args.includes("--enable-chinese") || args.includes("--disable-chinese")) {
+      cliPatch.chineseEnabled = args.includes("--enable-chinese");
+    }
+    if (Object.keys(cliPatch).length > 0) {
+      settings.update(cliPatch);
       updateTrayMenu();
       controller.update(settings.getAll());
     }
@@ -207,6 +229,6 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on("window-all-closed", () => {
-    if (!settings.get("enabled")) app.quit();
+    if (!isKeepAliveActive()) app.quit();
   });
 }

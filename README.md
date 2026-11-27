@@ -23,9 +23,10 @@
   - **Claude / GPT (3P)**：可在设置页按需开启 5 小时 + 1 周双周期额度显示与重置倒计时。
   - 所有规则集中于 `Antigravity-Cat-Widget/src/adapters/quota-spec.json`，并支持 `npm run probe:quota` 快速诊断本机额度提取结果。
 
-### 3. Dream Skin 双分支桌面皮肤
+### 3. Dream Skin 双分支桌面皮肤与免改盘简体中文化
 - **分支 A（Gemini 猫娘主题套装）**：内置 **暗夜星紫**、**极夜蓝灰**、**暗棕琥珀** 三套预设，各主题自动切换专属边框与高亮配色，并与深色工作台自然融合。
 - **分支 B（DIY 自定义壁纸与色板）**：支持导入本地 PNG/JPG/WebP 壁纸、自定义主底色/强调边框色（未修改时默认沿用星紫基调）、最高 `85%` 遮罩压暗及无壁纸纯边框模式；3 套主题壁纸与自定义壁纸各自独立保存遮罩暗度与构图参数，并严格保护编辑器与终端可读性。
+- **免改 `app.asar` 的本地 CDP 界面简体中文化**：默认关闭、与壁纸皮肤完全解耦（支持双开 / 仅开汉化 / 仅开皮肤），复用 `shared/host.cjs` 本地 CDP 通道单次注入独立 MIT 词典（`Antigravity-Dream-Skin/assets/i18n/zh-CN.json`），绝不触碰客户端磁盘文件且滑壁纸参数零重传；内置 Issue #58 全祖先链防误译保护（严格跳过聊天正文、Markdown、代码块、Monaco 编辑器、终端与输入框）、外部汉化自动退让护栏及 `WeakMap` 原文记录，关闭开关或退出时**免重启瞬间还原英文**；后续可随时按需执行 `npm run i18n:sync` 同步上游词库。
 
 ### 4. OBS Studio / B 站直播姬透明挂件（`obs/`）
 - **OBS 本地浏览器源**：直接在 OBS 中以本地文件添加 `obs/overlay.html`，具体参数见 [`obs/README.md`](obs/README.md)。

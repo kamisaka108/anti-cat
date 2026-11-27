@@ -1,5 +1,18 @@
 # 更新记录
 
+## 1.10.0 · Dream Skin 免改盘 CDP 界面简体中文化、WeakMap 免重启秒还原与按需词库同步 / 2026-11-27
+
+- **零改盘本地 CDP 简体中文注入引擎（[i18n.cjs](Antigravity-Dream-Skin/src/host/i18n.cjs)、[zh-CN.json](Antigravity-Dream-Skin/assets/i18n/zh-CN.json)、[NOTICE.md](NOTICE.md)）**：
+  - 复用 `shared/host.cjs` 本机 CDP 通道注入纯浏览器端翻译运行时（`window.__agyDreamI18nV1`，首次完整负载 640 KB，远低于 5 MB 帧上限），绝不修改 Antigravity 磁盘 `app.asar`，不受客户端热更新覆盖影响；完整保留 `Antigravity-Chinese-Localization` 与 `antigravity-context-viewer` MIT 署名与许可证全文；
+  - 集成 6,358 条精确词典、338 条正则模板、122 条核心词兜底、26 条自愈映射与 Issue #58 全祖先链物理隔离（严格跳过聊天正文、Markdown、代码块、Monaco 编辑器、终端、工具输出、思考链与输入框）；
+  - 基于 `WeakMap` 记录文本与 `title`/`placeholder`/`aria-label` 等属性原文并跟踪宿主动态更新，关闭开关或退出时**无需重启 Antigravity 即可瞬间无损还原英文**；检测到宿主已有外部 `__AGY_I18N_INITIALIZED__` 汉化时自动退让跳过。
+- **单次注入调度、独立启停与面板/托盘控制（[settings.cjs](Antigravity-Dream-Skin/src/domain/settings.cjs)、[host-controller.cjs](Antigravity-Dream-Skin/src/domain/host-controller.cjs)、[index.cjs](Antigravity-Dream-Skin/src/main/index.cjs)、[index.html](Antigravity-Dream-Skin/src/renderer/index.html)、[renderer.cjs](Antigravity-Dream-Skin/src/renderer/renderer.cjs)、[style.css](Antigravity-Dream-Skin/src/renderer/style.css)）**：
+  - `chineseEnabled` 与 `enabled`（壁纸皮肤）完全解耦，支持皮肤+汉化双开、仅开汉化、仅开皮肤与全关；窗口关闭保活条件升级为 `enabled || chineseEnabled`，托盘与设置面板同步新增「界面简体中文化（免改盘）」开关与实时状态条，并支持 `--enable-chinese` / `--disable-chinese` 参数；
+  - 词典仅在窗口未挂载时注入 1 次，滑动壁纸参数零重传，开/关汉化仅发 ~40 字节控制指令，退出 `stop()` 同步卸载皮肤与汉化。
+- **按需词库同步脚本与仓库卫生（[sync-i18n-dict.cjs](tools/sync-i18n-dict.cjs)、[.gitignore](.gitignore)）**：
+  - 新增 `npm run i18n:sync` 手动按需同步脚本（含 MIT 许可校验、条目数与正则合法性校验及原子写入）；将本地记忆同步目录 `cat-Memories/` 加入 `.gitignore`。
+- **测试与验收**：在 [runtime.test.cjs](Antigravity-Dream-Skin/test/runtime.test.cjs) 补齐 6 组 i18n 专项单测，全仓库 `npm test` 扩充至 **107 项**全绿，`npm run verify:runtime` 运行时验收全绿。
+
 ## 1.9.0 · NectarLink 本地加密手机提醒联动、多步任务防刷屏与 M1 跨端记忆同步桥 / 2026-11-27
 
 - **MIT 净室进程外 NectarLink 手机提醒联动（[nectarlink-client.cjs](Antigravity-Cat-Widget/src/adapters/nectarlink-client.cjs)、[phone-bridge.cjs](Antigravity-Cat-Widget/src/domain/phone-bridge.cjs)、[settings.cjs](Antigravity-Cat-Widget/src/domain/settings.cjs)、[index.cjs](Antigravity-Cat-Widget/src/main/index.cjs)、[preload.cjs](Antigravity-Cat-Widget/src/main/preload.cjs)、[settings.html](Antigravity-Cat-Widget/src/renderer/settings.html)、[settings.cjs](Antigravity-Cat-Widget/src/renderer/settings.cjs)）**：

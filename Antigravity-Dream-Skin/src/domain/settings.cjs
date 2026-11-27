@@ -54,6 +54,7 @@ function pickProfile(src = {}) {
 
 const DEFAULT_SETTINGS = {
   enabled: false,
+  chineseEnabled: false,
   wallpaperEnabled: true,
   outputMode: "transparent",
   positionX: 50,
@@ -100,6 +101,7 @@ class DreamSkinSettings {
       ...DEFAULT_SETTINGS,
       outputMode: src.outputMode === "glass" ? "glass" : "transparent",
       enabled: bool(src.enabled, false),
+      chineseEnabled: bool(src.chineseEnabled, false),
       wallpaperEnabled: bool(src.wallpaperEnabled, true),
       ...activeProfile,
       themePreset: ALLOWED_PRESETS.includes(src.themePreset) ? src.themePreset : DEFAULT_SETTINGS.themePreset,

@@ -5,6 +5,7 @@ evidence/
 tools/local-integration/
 exports_obs/
 user-data/
+cat-Memories/
 __pycache__/
 *.exe
 *.lnk

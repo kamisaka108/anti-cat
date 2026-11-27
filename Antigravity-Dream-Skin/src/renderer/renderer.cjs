@@ -83,6 +83,7 @@
     $("shade").hidden = !wpOn;
     $("enabled").checked = s.enabled;
     $("wallpaperEnabled").checked = wpOn;
+    $("chineseEnabled").checked = Boolean(s.chineseEnabled);
     if (document.activeElement !== $("scrim")) $("scrim").value = s.scrim;
     $("scrim-value").textContent = s.scrim + "%";
     $("shade").style.opacity = s.scrim / 100;
@@ -95,8 +96,25 @@
           ? "完整保留设定集，不拉伸。"
           : "填满视区，边缘内容可能被裁切。";
     $("status").textContent = data.status.message;
-    $("connection-title").textContent = data.status.applied ? "皮肤已应用" : data.status.connected ? "宿主已连接" : "等待宿主";
+    $("connection-title").textContent =
+      data.status.applied && data.status.chineseApplied
+        ? "皮肤与汉化已应用"
+        : data.status.applied
+          ? "皮肤已应用"
+          : data.status.chineseApplied
+            ? "简体中文已生效"
+            : data.status.connected
+              ? "宿主已连接"
+              : "等待宿主";
     $("dot").classList.toggle("active", data.status.connected);
+
+    const i18nStatusEl = $("i18n-status");
+    if (i18nStatusEl) {
+      const cnMsg = data.status.chineseMessage || (data.status.connected ? "未开启（原生英文）" : "等待连接 Antigravity");
+      i18nStatusEl.textContent = "汉化状态：" + cnMsg;
+      i18nStatusEl.classList.toggle("active", data.status.chineseState === "applied");
+      i18nStatusEl.classList.toggle("warn", data.status.chineseState === "external" || data.status.chineseState === "other-owner");
+    }
   }
 
   function save(partial, message = "已保存") {
@@ -156,11 +174,14 @@
   $("use-preset-wallpaper").onclick = () => {
     flushPendingScrim();
     const presetMeta = (data.presets || []).find((p) => p.themePreset === data.settings.themePreset);
-    save({
-      wallpaperSource: "preset",
-      wallpaperEnabled: true,
-      wallpaperId: presetMeta?.wallpaperId || data.settings.wallpaperId || "gemini-character-sheet-v1",
-    }, "已切回主题壁纸");
+    save(
+      {
+        wallpaperSource: "preset",
+        wallpaperEnabled: true,
+        wallpaperId: presetMeta?.wallpaperId || data.settings.wallpaperId || "gemini-character-sheet-v1",
+      },
+      "已切回主题壁纸"
+    );
   };
 
   $("undo").onclick = () => {
@@ -177,7 +198,7 @@
     clearTimeout(panTimer);
     panTimer = null;
     draft = null;
-    save(data.defaults, "已恢复默认，皮肤已关闭");
+    save(data.defaults, "已恢复默认，皮肤与汉化已关闭");
   };
   $("opacity").oninput = () => {
     const opacity = Number($("opacity").value);
@@ -188,6 +209,10 @@
   document.querySelectorAll("[data-output-mode]").forEach((b) => (b.onclick = () => save({ outputMode: b.dataset.outputMode })));
   $("enabled").onchange = () => save({ enabled: $("enabled").checked });
   $("wallpaperEnabled").onchange = () => save({ wallpaperEnabled: $("wallpaperEnabled").checked });
+  $("chineseEnabled").onchange = () => {
+    const checked = $("chineseEnabled").checked;
+    save({ chineseEnabled: checked }, checked ? "已开启界面简体中文化" : "已关闭汉化并还原英文");
+  };
   document.querySelectorAll("[data-fit]").forEach((b) => (b.onclick = () => save({ fit: b.dataset.fit })));
   $("scrim").oninput = () => {
     const scrim = Number($("scrim").value);

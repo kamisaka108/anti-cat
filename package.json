@@ -1,6 +1,6 @@
 {
   "name": "antigravity-star-suite",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "private": true,
   "description": "Gemini Star companion and reversible Antigravity Dream Skin",
   "scripts": {
@@ -19,7 +19,8 @@
     "verify:installers": "node tools/verify-installers.cjs",
     "verify:connection": "node tools/verify-connection-port.cjs",
     "probe:quota": "node tools/probe-quota.cjs",
-    "obs:sync": "node tools/sync-obs-catalog.cjs"
+    "obs:sync": "node tools/sync-obs-catalog.cjs",
+    "i18n:sync": "node tools/sync-i18n-dict.cjs"
   },
   "devDependencies": {
     "electron": "45.1.0",
