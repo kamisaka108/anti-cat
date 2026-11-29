@@ -16,4 +16,4 @@ npm run start:widget      # 启动桌面挂件
 npm run probe:quota       # 诊断本机 Antigravity 额度提取结果
 ```
 
-> 快捷键、数据隐私边界、美术音频（CC BY-NC-SA 4.0）与第三方开源声明详见根目录 [README.md](../README.md)、[ASSETS.md](../ASSETS.md) 与 [NOTICE.md](../NOTICE.md)。
+> 快捷键、数据隐私边界、角色美术音频（CC BY-NC-SA 4.0 / 非商用边界）与第三方开源声明详见根目录 [README.md](../README.md)、[ASSETS.md](../ASSETS.md) 与 [NOTICE.md](../NOTICE.md)。

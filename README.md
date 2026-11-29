@@ -3,7 +3,7 @@
 [![Version](https://img.shields.io/badge/version-v1.10.1-9e80cc?style=flat-square)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-5b9bd5?style=flat-square)](docs/INSTALLERS.md)
 [![Code License](https://img.shields.io/badge/code-MIT-blue?style=flat-square)](LICENSE)
-[![Assets License](https://img.shields.io/badge/art%20%26%20audio-CC%20BY--NC--SA%204.0-orange?style=flat-square)](ASSETS.md)
+[![Assets License](https://img.shields.io/badge/assets-CC%20BY--NC--SA%204.0%20%2F%20NC-orange?style=flat-square)](ASSETS.md)
 
 为 **Google Antigravity（Windows）** 打造的 Gemini 猫猫娘轻量桌面伴侣、窗口美化自定义主题皮肤、免改盘汉化与 OBS/直播姬桌宠挂件套件。
 
@@ -48,10 +48,13 @@ npm run watch:enable
 - 📘 **[完整使用指南、命令速查与架构说明](docs/GUIDE.md)**（全功能细节、全部 `npm` 脚本、守护生命周期、隐私与安全边界）
 - 🐱 **[Cat Widget 挂件模块说明](Antigravity-Cat-Widget/README.md)** · 🎨 **[Dream Skin 皮肤与免改盘汉化说明](Antigravity-Dream-Skin/README.md)** · 📺 **[OBS 直播挂件说明](obs/README.md)**
 - 📦 **[Windows 独立安装包构建指南](docs/INSTALLERS.md)** · 📝 **[更新日志 (CHANGELOG)](CHANGELOG.md)** · ✅ **[验证记录](VERIFICATION.md)**
-- 📄 **[美术/词典资产边界 (ASSETS)](ASSETS.md)** · **[第三方开源许可与致谢 (NOTICE)](NOTICE.md)**
+- 📄 **[资产许可边界速查 (ASSETS)](ASSETS.md)** · **[第三方开源许可与致谢 (NOTICE)](NOTICE.md)**
 
 ---
 
 ## 许可与声明
 
-本项目为个人桌面开源项目，与 Google / Antigravity / Gemini 官方无任何授权或隶属关系。软件源码遵循 [MIT License](LICENSE)（底座源自 `Monokumakuki/Antigravity-Star-Suite`），角色美术与动作音频遵循 **CC BY-NC-SA 4.0**，免改盘汉化词典遵循 **MIT**；完整署名与许可边界见 [ASSETS.md](ASSETS.md) 与 [NOTICE.md](NOTICE.md)。
+本项目为个人桌面开源项目，与 Google / Antigravity / Gemini 官方无任何授权或隶属关系。
+
+- **软件源码与汉化词典**：遵循 [MIT License](LICENSE)（工程底座源自 `Monokumakuki/Antigravity-Star-Suite`，UI 互动音效为 CC0 / MIT）。
+- **角色美术与音频**：默认 `pets/gemini` 动态角色包与动作语音遵循 **CC BY-NC-SA 4.0**（署名、非商用、相同方式共享）；Dream Skin 预设壁纸与留存静态参考图仅限随本项目非商用运行与展示。完整目录速查与上游署名见 [ASSETS.md](ASSETS.md) 与 [NOTICE.md](NOTICE.md)。
