@@ -5,7 +5,7 @@
 [![Code License](https://img.shields.io/badge/code-MIT-blue?style=flat-square)](LICENSE)
 [![Assets License](https://img.shields.io/badge/art%20%26%20audio-CC%20BY--NC--SA%204.0-orange?style=flat-square)](ASSETS.md)
 
-为 **Google Antigravity（Windows）** 打造的 Gemini 猫耳娘桌面伴侣、可撤回双分支主题皮肤、免改盘简体中文化与 OBS 透明直播挂件套件。
+为 **Google Antigravity（Windows）** 打造的 Gemini 猫猫娘轻量桌面伴侣、窗口美化自定义主题皮肤、免改盘汉化与 OBS/直播姬桌宠挂件套件。
 
 ---
 
@@ -13,7 +13,7 @@
 
 - **活灵活现的猫耳娘桌宠**：内置 `100` 套透明动态动作与 `96` 条动作语音，随 Antigravity 工作状态自动切换动作；支持摸头/戳身互动、好感度小剧场、无顶墙自由拖动，离开窗口后还会自动漫游、贴边偷看或蜷缩打盹。
 - **实时多模型额度 & 番茄闹钟**：一眼查看 Gemini（5 小时 / 1 周）与可选 Claude / GPT 双周期额度及重置倒计时；自带 0 Token 旋转表盘番茄时钟与自然语言本地闹钟，未接 AI 也能直接用。
-- **织梦皮肤（Dream Skin）+ 免改盘简体中文化**：内置 3 套暗夜猫娘主题预设并支持 DIY 本地壁纸与自选色板；提供**不修改 `app.asar` 的本地 CDP 界面简体中文化**，与壁纸开关独立解耦，关闭开关或退出时无需重启 Antigravity 即可瞬间还原英文。
+- **织梦皮肤（Dream Skin）+ 免改盘简体中文化**：内置 3 套暗夜猫猫主题预设并支持 DIY 本地壁纸与自选色板；提供**不修改 `app.asar` 的本地 CDP 界面简体中文化**，与壁纸开关独立解耦，关闭开关或退出时无需重启 Antigravity 即可瞬间还原英文。
 - **可选轻量 AI 陪伴 & 手机提醒**：全部默认关闭（0 API 消耗）；按需开启 Google AI Studio / 本地 Ollama / OpenAI 兼容聊天（带透明陪伴记忆与 8 档情绪徽章），或进程外对接本机 NectarLink 把长任务完成、闹钟到点与额度回满直推手机通知栏。
 - **开箱即用的 OBS / 直播姬透明挂件**：直接加载 `obs/overlay.html` 或双击本地网页服务脚本即可接入直播画面，也支持导出透明通道 WebM 动图。
 
