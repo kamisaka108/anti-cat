@@ -102,4 +102,32 @@ test('vertical drag reaches top edge continuously via artShiftY without invisibl
  // Normal bottom placement keeps artShiftY === 0.
  const bottomPos=characterPlacement(area,size,dim,area.x+300,area.y+area.height-dim.height);
  assert.equal(bottomPos.artShiftY,0);
+
+ // Full vertical sweep (especially around upper-half/mid-screen where bubble flips below):
+ // window stays strictly inside area, visualY is continuous with exact hostPlacement round-trip,
+ // and the larger bubble side inside the window ALWAYS has >= 304px clearance (zero bottom/top clipping!).
+ for(let targetVisualY=area.y;targetVisualY<=area.y+area.height-dim.spriteHeight;targetVisualY+=10){
+  const p=characterPlacement(area,size,dim,area.x+300,targetVisualY-headroom);
+  assert.equal(p.visualY,targetVisualY,`visualY drift at ${targetVisualY}`);
+  assert(p.bounds.y>=area.y&&p.bounds.y+dim.height<=area.y+area.height,`bounds outside area at ${targetVisualY}`);
+  const availAbove=Math.max(0,headroom-6+p.artShiftY);
+  const availBelow=Math.max(0,6-p.artShiftY);
+  assert(Math.max(availAbove,availBelow)>=304,`bubble clipped at visualY=${targetVisualY}: above=${availAbove}, below=${availBelow}`);
+  const savedOffY=Math.max(0,area.y+area.height-(p.bounds.y+p.artShiftY)-dim.height);
+  const rt=hostPlacement({kind:'host',bounds:area},size,area.x+area.width-p.visualX-size,savedOffY);
+  assert.equal(rt.visualY,p.visualY);
+  assert.equal(rt.bounds.y,p.bounds.y);
+  assert.equal(rt.artShiftY,p.artShiftY);
+ }
+ // Compact host window (700px tall at scale 280) still exposes the larger physical side at every height.
+ const compactArea={x:0,y:0,width:1200,height:700},bigDim=widgetBounds(280),bigHeadroom=bigDim.height-bigDim.spriteHeight;
+ for(let targetVisualY=compactArea.y;targetVisualY<=compactArea.y+compactArea.height-bigDim.spriteHeight;targetVisualY+=20){
+  const p=characterPlacement(compactArea,280,bigDim,400,targetVisualY-bigHeadroom);
+  assert.equal(p.visualY,targetVisualY);
+  assert(p.bounds.y>=compactArea.y&&p.bounds.y+bigDim.height<=compactArea.y+compactArea.height);
+  const availAbove=Math.max(0,bigHeadroom-6+p.artShiftY);
+  const availBelow=Math.max(0,6-p.artShiftY);
+  const minHalf=Math.floor((compactArea.height-bigDim.spriteHeight)/2)-6;
+  assert(Math.max(availAbove,availBelow)>=minHalf,`compact clip at ${targetVisualY}: above=${availAbove}, below=${availBelow}`);
+ }
 });

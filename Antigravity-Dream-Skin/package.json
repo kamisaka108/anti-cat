@@ -1,6 +1,6 @@
 {
   "name": "antigravity-dream-skin",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "description": "Dual-branch wallpaper skin & zero-disk CDP zh-CN localization controller for Google Antigravity",
   "main": "src/main/index.cjs",
   "scripts": {

@@ -6,8 +6,14 @@ function characterPlacement(area,size,dimensions,left,top){
  const headroom=Math.max(0,dimensions.height-spriteH);
  const visualX=Math.max(area.x,Math.min(area.x+area.width-size,left));
  const x=Math.round(Math.max(area.x,Math.min(area.x+area.width-dimensions.width,visualX-gap)));
- const effectiveTop=Math.max(area.y-headroom,Math.min(area.y+area.height-dimensions.height,top));
- const y=Math.round(Math.max(area.y,effectiveTop));
+ const maxWinY=Math.max(area.y,area.y+area.height-dimensions.height);
+ const effectiveTop=Math.max(area.y-headroom,Math.min(maxWinY,top));
+ const visualY=effectiveTop+headroom;
+ const spaceAboveInArea=visualY-area.y;
+ const spaceBelowInArea=(area.y+area.height)-(visualY+spriteH);
+ const y=headroom>0&&spaceAboveInArea<BELOW_FLIP_HEADROOM&&spaceBelowInArea>spaceAboveInArea
+  ?Math.round(Math.max(area.y,Math.min(maxWinY,visualY-BELOW_TOP_MARGIN)))
+  :Math.round(Math.max(area.y,effectiveTop));
  const artShiftY=Math.round(effectiveTop-y);
  return{bounds:{width:dimensions.width,height:dimensions.height,x,y},artShift:visualX-x-gap,artShiftY,visualX,visualY:y+headroom+artShiftY};
 }
@@ -17,6 +23,8 @@ function snapToEdges(area,size,height,visualX,y){
  return{visualX:left<40?area.x:right<40?area.x+area.width-size:visualX,y:bottom<40?area.y+area.height-height:y};
 }
 const BUBBLE_HEADROOM=360;
+const BELOW_FLIP_HEADROOM=310;
+const BELOW_TOP_MARGIN=12;
 const SPRITE_HEIGHT_RATIO=0.92;
 const SPRITE_ASPECT=16/9;
 function widgetBounds(scale){

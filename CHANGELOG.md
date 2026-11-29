@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.10.1 · 修复上半屏气泡截断与精简 Dream Skin 设置页文案 / 2026-11-29
+
+- **修复桌宠位于窗口上半屏或半屏偏上时向下气泡被裁断（[host-visibility.cjs](Antigravity-Cat-Widget/src/domain/host-visibility.cjs)、[renderer.cjs](Antigravity-Cat-Widget/src/renderer/renderer.cjs)、[personality.test.cjs](Antigravity-Cat-Widget/test/personality.test.cjs)）**：
+  - `characterPlacement()` 在头顶净空不足 `310px` 且下方空间更大时，自动将透明窗口整体下移贴紧角色头顶上方 `12px`（仍严格限制在宿主窗口内），在保持 `visualY` 与持久化偏移零漂移的前提下为向下展开的气泡与通知提供完整 `354px` 净空；
+  - 渲染器新增 `applyVerticalBubblePos()`，按窗口内上下真实可用像素自动切换下方展开 / 紧凑上方 / 默认上方，并同步刷新 `nearTop` 与 `ai-toast` 位置；补全标准与紧凑窗口全高度纵向扫描回归测试。
+- **精简 Dream Skin 控制面板侧栏文案（[index.html](Antigravity-Dream-Skin/src/renderer/index.html)）**：
+  - 移除「界面简体中文化」下方说明小字、「主题风格 / 壁纸来源」标题后的分支括号后缀、4 款主题风格下方备注小字、「壁纸位置」下方提示小字以及「阅读保护」下方说明小字，保留实时汉化状态条与所有功能控件，界面更清爽紧凑。
+
 ## 1.10.0 · Dream Skin 免改盘 CDP 界面简体中文化、WeakMap 免重启秒还原与按需词库同步 / 2026-11-27
 
 - **零改盘本地 CDP 简体中文注入引擎（[i18n.cjs](Antigravity-Dream-Skin/src/host/i18n.cjs)、[zh-CN.json](Antigravity-Dream-Skin/assets/i18n/zh-CN.json)、[NOTICE.md](NOTICE.md)）**：

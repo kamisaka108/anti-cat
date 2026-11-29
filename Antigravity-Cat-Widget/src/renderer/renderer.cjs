@@ -1036,6 +1036,17 @@
     lastDialClockText = text;
   }
 
+  function applyVerticalBubblePos(shiftY, spriteHeight) {
+    const sh = Number.isFinite(spriteHeight)
+      ? spriteHeight
+      : snapshot?.spriteSize?.spriteHeight || Math.round((snapshot?.displayScale || snapshot?.settings?.scale || 220) * 0.92);
+    const headroom = Math.max(200, (window.innerHeight || sh + 360) - sh);
+    const availAbove = Math.max(0, headroom - 6 + shiftY);
+    const availBelow = Math.max(0, 6 - shiftY);
+    mascot.dataset.bubblePos = availBelow > availAbove ? "below" : shiftY <= -20 ? "tight" : "";
+    mascot.dataset.nearTop = availAbove <= 60 ? "true" : "false";
+  }
+
   function render() {
     if (!snapshot) return;
     const s = snapshot.settings;
@@ -1053,8 +1064,8 @@
     mascot.style.setProperty("--agy-canvas-width", spriteSize.spriteWidth + "px");
     mascot.style.setProperty("--agy-shift", (snapshot.artShift || 0) + "px");
     mascot.style.setProperty("--agy-shift-y", shiftY + "px");
-    mascot.dataset.bubblePos = shiftY <= -160 ? "below" : shiftY <= -95 ? "tight" : "";
-    mascot.dataset.nearTop = shiftY <= -300 ? "true" : "false";
+    applyVerticalBubblePos(shiftY, spriteSize.spriteHeight);
+    if (!$("ai-toast")?.hidden) positionAiToast();
     mascot.dataset.state = snapshot.state;
     mascot.dataset.dock = snapshot.dockSide || "";
     mascot.dataset.facing = snapshot.facing || "left";
@@ -2932,8 +2943,7 @@
     const shiftY = Number(snapshot.artShiftY) || 0;
     mascot.style.setProperty("--agy-shift", (pose.artShift || 0) + "px");
     mascot.style.setProperty("--agy-shift-y", shiftY + "px");
-    mascot.dataset.bubblePos = shiftY <= -160 ? "below" : shiftY <= -95 ? "tight" : "";
-    mascot.dataset.nearTop = shiftY <= -300 ? "true" : "false";
+    applyVerticalBubblePos(shiftY);
     mascot.dataset.facing = snapshot.facing || "left";
     if (!$("ai-toast").hidden) positionAiToast();
     syncSprite();

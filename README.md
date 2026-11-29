@@ -1,6 +1,6 @@
 # 喵言喵语 · Antigravity Gemini 桌宠与织梦皮肤套件
 
-[![Version](https://img.shields.io/badge/version-v1.10.0-9e80cc?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.10.1-9e80cc?style=flat-square)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-5b9bd5?style=flat-square)](docs/INSTALLERS.md)
 [![Code License](https://img.shields.io/badge/code-MIT-blue?style=flat-square)](LICENSE)
 [![Assets License](https://img.shields.io/badge/art%20%26%20audio-CC%20BY--NC--SA%204.0-orange?style=flat-square)](ASSETS.md)
