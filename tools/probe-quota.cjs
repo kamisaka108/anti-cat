@@ -11,44 +11,55 @@ async function main() {
     return;
   }
 
-  const cdp = new Cdp(host.target.webSocketDebuggerUrl);
+  const candidates = Array.isArray(host.targets) && host.targets.length ? host.targets : [host.target];
   let rawSchema = null;
-  try {
-    const rawJson = await cdp.evaluate(`(async () => {
-      const seen = new Set();
-      for (const el of document.querySelectorAll("body *")) {
-        const fk = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
-        if (!fk) continue;
-        let fiber = el[fk];
-        for (; fiber && !seen.has(fiber); fiber = fiber.return) {
-          seen.add(fiber);
-          const svc = fiber.memoizedProps?.value?.core?.cloudCodeService;
-          if (typeof svc?.retrieveUserQuotaSummary !== "function") continue;
-          const res = await svc.retrieveUserQuotaSummary(undefined, false);
-          const groups = Array.isArray(res?.response?.groups) ? res.response.groups : [];
-          return JSON.stringify(groups.map((g) => ({
-            displayName: g?.displayName ?? null,
-            buckets: (g?.buckets || []).map((b) => {
-              const sec = b?.resetTime?.seconds !== undefined && b?.resetTime?.seconds !== null
-                ? Number(b.resetTime.seconds)
-                : null;
-              return {
-                bucketId: b?.bucketId ?? null,
-                displayName: b?.displayName ?? null,
-                window: b?.window ?? null,
-                disabled: b?.disabled === true,
-                remaining: b?.remaining?.case === "remainingFraction" ? b.remaining.value : null,
-                resetAtIso: Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString() : null
-              };
-            })
-          })));
+  let matchedTarget = host.target;
+
+  for (const candidate of candidates) {
+    const cdp = new Cdp(candidate.webSocketDebuggerUrl);
+    try {
+      const rawJson = await cdp.evaluate(`(async () => {
+        const seen = new Set();
+        for (const el of document.querySelectorAll("body *")) {
+          const fk = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+          if (!fk) continue;
+          let fiber = el[fk];
+          for (; fiber && !seen.has(fiber); fiber = fiber.return) {
+            seen.add(fiber);
+            const svc = fiber.memoizedProps?.value?.core?.cloudCodeService;
+            if (typeof svc?.retrieveUserQuotaSummary !== "function") continue;
+            const res = await svc.retrieveUserQuotaSummary(undefined, false);
+            const groups = Array.isArray(res?.response?.groups) ? res.response.groups : [];
+            return JSON.stringify(groups.map((g) => ({
+              displayName: g?.displayName ?? null,
+              buckets: (g?.buckets || []).map((b) => {
+                const sec = b?.resetTime?.seconds !== undefined && b?.resetTime?.seconds !== null
+                  ? Number(b.resetTime.seconds)
+                  : null;
+                return {
+                  bucketId: b?.bucketId ?? null,
+                  displayName: b?.displayName ?? null,
+                  window: b?.window ?? null,
+                  disabled: b?.disabled === true,
+                  remaining: b?.remaining?.case === "remainingFraction" ? b.remaining.value : null,
+                  resetAtIso: Number.isFinite(sec) && sec > 0 ? new Date(sec * 1000).toISOString() : null
+                };
+              })
+            })));
+          }
         }
+        return null;
+      })()`);
+      if (rawJson) {
+        rawSchema = JSON.parse(rawJson);
+        matchedTarget = candidate;
+        break;
       }
-      return null;
-    })()`);
-    rawSchema = rawJson ? JSON.parse(rawJson) : null;
-  } finally {
-    cdp.close();
+    } catch {
+      // Try next local CDP page candidate.
+    } finally {
+      cdp.close();
+    }
   }
 
   const adapter = new HostQuotaAdapter({ spec: loadQuotaSpec() });
@@ -56,9 +67,16 @@ async function main() {
   await adapter.tick();
   adapter.stop();
 
+  let targetScheme = null;
+  try {
+    targetScheme = new URL(matchedTarget.url).protocol;
+  } catch {}
+
   console.log(JSON.stringify({
     port: host.port,
-    targetType: host.target.type,
+    candidateCount: candidates.length,
+    targetType: matchedTarget.type,
+    targetScheme,
     rawGroups: rawSchema,
     parsedSnapshot: adapter.snapshot
   }, null, 2));

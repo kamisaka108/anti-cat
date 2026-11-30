@@ -408,21 +408,62 @@ class HostQuotaAdapter extends EventEmitter {
         throw new Error("offline");
       }
 
-      if (this.hostIdentity && this.hostIdentity !== host.target.webSocketDebuggerUrl) {
+      const candidates = Array.isArray(host.targets) && host.targets.length
+        ? host.targets.filter((t) => typeof t?.webSocketDebuggerUrl === "string")
+        : host.target?.webSocketDebuggerUrl
+          ? [host.target]
+          : [];
+      if (!candidates.length) {
+        this.snapshot = { ...this.snapshot, status: "waiting-host" };
+        throw new Error("offline");
+      }
+
+      const prevIndex = this.hostIdentity
+        ? candidates.findIndex((t) => t.webSocketDebuggerUrl === this.hostIdentity)
+        : -1;
+      if (prevIndex > 0) {
+        const [prev] = candidates.splice(prevIndex, 1);
+        candidates.unshift(prev);
+      } else if (this.hostIdentity && prevIndex === -1) {
         this.snapshot = { ...emptyQuotaFields(), online: false };
         this.sampleAt = null;
       }
 
-      this.hostIdentity = host.target.webSocketDebuggerUrl;
-      client = new this.Client(host.target.webSocketDebuggerUrl);
-      this.client = client;
       this.snapshot = { ...this.snapshot, status: "querying" };
-
       const expr = `(${queryHostQuota.toString()})(${readHostQuota.toString()},${JSON.stringify(this.spec)})`;
-      const sample = await client.evaluate(expr);
+
+      let sample = null;
+      let matchedTarget = null;
+      let anyEvaluated = false;
+      let lastError = null;
+
+      for (const candidate of candidates) {
+        if (!current()) return;
+        client = new this.Client(candidate.webSocketDebuggerUrl);
+        this.client = client;
+        try {
+          const out = await client.evaluate(expr);
+          if (!current()) return;
+          anyEvaluated = true;
+          if (out?.cacheAvailable) {
+            sample = out;
+            matchedTarget = candidate;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+        } finally {
+          client?.close();
+          if (this.client === client) this.client = null;
+          client = null;
+        }
+      }
+
       if (!current()) return;
+      if (!anyEvaluated) throw lastError || new Error("query-failed");
 
       if (!sample?.cacheAvailable) {
+        this.hostIdentity = candidates[0].webSocketDebuggerUrl;
         if (this.sampleAt !== null && this.sampleAt !== undefined) {
           this.snapshot = {
             ...this.snapshot,
@@ -436,6 +477,11 @@ class HostQuotaAdapter extends EventEmitter {
         this.snapshot = { ...this.snapshot, status: "unsupported-or-initializing" };
         return;
       }
+
+      if (this.hostIdentity && this.hostIdentity !== matchedTarget.webSocketDebuggerUrl) {
+        this.sampleAt = null;
+      }
+      this.hostIdentity = matchedTarget.webSocketDebuggerUrl;
 
       const values = [
         sample.fiveHour,

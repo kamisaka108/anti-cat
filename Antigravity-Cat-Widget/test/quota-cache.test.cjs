@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { HostQuotaAdapter, loadQuotaSpec, readHostQuota, queryHostQuota } = require("../src/adapters/host-quota.cjs");
+const { rankTargets, selectTarget } = require("../../shared/host.cjs");
 
 test("closed Models cache and transient errors retain labelled last observation; host switch clears it", async () => {
   let now = 1000;
@@ -402,4 +403,91 @@ test("stopping inside change listener cannot leave a scheduled poll", async () =
   a.start();
   while (a.busy) await new Promise((r) => setImmediate(r));
   assert.equal(schedules, 0);
+});
+
+test("rankTargets prefers Antigravity HTTPS workbench over embedded local HTTP preview pages", () => {
+  const targets = [
+    {
+      type: "page",
+      title: "Local Preview",
+      url: "http://127.0.0.1:8765/index.html",
+      webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/preview"
+    },
+    {
+      type: "iframe",
+      title: "Plugin",
+      url: "plugin://example/?token=abc",
+      webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/iframe"
+    },
+    {
+      type: "page",
+      title: "My Workspace - Antigravity",
+      url: "https://127.0.0.1:7857/c/test-conv?project=test-proj",
+      webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/workbench"
+    },
+    {
+      type: "page",
+      title: "Blank",
+      url: "data:text/html,<html></html>",
+      webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/data"
+    }
+  ];
+
+  const ranked = rankTargets(targets);
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].webSocketDebuggerUrl, "ws://127.0.0.1:7850/devtools/page/workbench");
+  assert.equal(selectTarget(targets).webSocketDebuggerUrl, "ws://127.0.0.1:7850/devtools/page/workbench");
+
+  const singleHttpFixture = [
+    {
+      type: "page",
+      title: "Fixture",
+      url: "http://127.0.0.1:9999/",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9999/devtools/page/fixture"
+    }
+  ];
+  assert.equal(selectTarget(singleHttpFixture).webSocketDebuggerUrl, "ws://127.0.0.1:9999/devtools/page/fixture");
+});
+
+test("HostQuotaAdapter falls back across multiple local page targets and sticks to the working workbench", async () => {
+  const visited = [];
+  class Client {
+    constructor(url) {
+      this.url = url;
+    }
+    async evaluate() {
+      visited.push(this.url);
+      if (this.url.endsWith("/preview-https")) return { fiveHour: null, weekly: null };
+      if (this.url.endsWith("/flaky")) throw new Error("detached");
+      return { cacheAvailable: true, fiveHour: 62.3, weekly: 34.2, thirdPartyWeekly: 0 };
+    }
+    close() {}
+  }
+
+  const targets = [
+    { webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/flaky" },
+    { webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/preview-https" },
+    { webSocketDebuggerUrl: "ws://127.0.0.1:7850/devtools/page/workbench" }
+  ];
+
+  const adapter = new HostQuotaAdapter({
+    discover: async () => ({ port: 7850, target: targets[0], targets }),
+    Client
+  });
+  adapter.active = true;
+  await adapter.tick();
+  assert.equal(adapter.snapshot.status, "ready");
+  assert.equal(adapter.snapshot.fiveHour, 62.3);
+  assert.equal(adapter.snapshot.weekly, 34.2);
+  assert.deepEqual(visited, [
+    "ws://127.0.0.1:7850/devtools/page/flaky",
+    "ws://127.0.0.1:7850/devtools/page/preview-https",
+    "ws://127.0.0.1:7850/devtools/page/workbench"
+  ]);
+
+  visited.length = 0;
+  await adapter.tick();
+  assert.deepEqual(visited, ["ws://127.0.0.1:7850/devtools/page/workbench"]);
+  assert.equal(adapter.snapshot.fiveHour, 62.3);
+  adapter.stop();
 });
